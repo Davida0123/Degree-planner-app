@@ -35,8 +35,8 @@ def collect_manual_texts(node: dict) -> list[str]:
 
 
 @pytest.mark.parametrize("raw", ["", "   ", "N/A", "n/a", None])
-def test_empty_and_na_return_empty_and(raw):
-    assert parse_prereq_to_ast(raw) == {"node_type": "AND", "children": []}
+def test_empty_and_na_return_none_node(raw):
+    assert parse_prereq_to_ast(raw) == {"node_type": "NONE"}
 
 
 def test_shorthand_chains_and_implicit_and():
@@ -332,9 +332,14 @@ def test_evaluate_empty_na_and_edge_cases():
         res = evaluate_ast(parse_prereq_to_ast(raw), {})
         assert res["satisfied"] is True
         assert res["missing"] == []
+        assert res["in_progress"] == []
         assert res["reason"]
 
-    assert evaluate_ast(None, {})["satisfied"] is True
+    for empty_node in [{"node_type": "NONE"}, None, {}, {"node_type": "AND", "children": []}]:
+        res = evaluate_ast(empty_node, {})
+        assert res["satisfied"] is True
+        assert res["missing"] == []
+        assert res["in_progress"] == []
 
     # Normalized taken keys and grade strings
     ast = parse_prereq_to_ast("Minimum grade of C- in CMPT 291 and CMPT 305.")

@@ -406,11 +406,11 @@ def parse_prereq_to_ast(raw: str) -> dict:
     Node types: AND, OR, COURSE_CHECK (course_code, min_grade), MANUAL_APPROVAL (raw_text).
     """
     if raw is None or not isinstance(raw, str):
-        return {"node_type": "AND", "children": []}
+        return {"node_type": "NONE"}
 
     normalized = normalize_prereq_str(raw)
     if normalized == "N/A":
-        return {"node_type": "AND", "children": []}
+        return {"node_type": "NONE"}
 
     without_notes = EDITORIAL_NOTE_RE.sub("", normalized)
     without_notes = re.sub(r"\s+", " ", without_notes).strip()
@@ -447,11 +447,12 @@ def _dedupe_preserve_order(items: list[str]) -> list[str]:
 
 
 def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
-    if not node:
+    if not node or node.get("node_type") == "NONE":
         return {
             "satisfied": True,
             "missing": [],
             "reason": "No prerequisites required.",
+            "in_progress": [],
         }
 
     node_type = node.get("node_type")
@@ -469,6 +470,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
                 "satisfied": False,
                 "missing": [course_code],
                 "reason": f"Missing {course_code} (minimum grade {min_grade}).",
+                "in_progress": [],
             }
 
         actual_rank = GRADE_RANK.get(actual_grade)
@@ -480,12 +482,14 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
                     f"{course_code} has grade {actual_grade}, "
                     f"requires at least {min_grade}."
                 ),
+                "in_progress": [],
             }
 
         return {
             "satisfied": True,
             "missing": [],
             "reason": f"{course_code} satisfied ({actual_grade} >= {min_grade}).",
+            "in_progress": [],
         }
 
     if node_type == "MANUAL_APPROVAL":
@@ -494,6 +498,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
             "satisfied": False,
             "missing": [raw_text],
             "reason": f"Requires manual approval: {raw_text}",
+            "in_progress": [],
         }
 
     if node_type == "AND":
@@ -503,6 +508,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
                 "satisfied": True,
                 "missing": [],
                 "reason": "No prerequisites required.",
+                "in_progress": [],
             }
         results = [_evaluate_node(child, taken_norm) for child in children]
         failed = [res for res in results if not res["satisfied"]]
@@ -511,6 +517,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
                 "satisfied": True,
                 "missing": [],
                 "reason": "All prerequisite requirements satisfied.",
+                "in_progress": [],
             }
         missing = _dedupe_preserve_order(
             [item for res in failed for item in res["missing"]]
@@ -520,6 +527,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
             "satisfied": False,
             "missing": missing,
             "reason": f"Missing required prerequisites: {reasons}",
+            "in_progress": [],
         }
 
     if node_type == "OR":
@@ -529,6 +537,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
                 "satisfied": True,
                 "missing": [],
                 "reason": "No prerequisites required.",
+                "in_progress": [],
             }
         results = [_evaluate_node(child, taken_norm) for child in children]
         for res in results:
@@ -537,6 +546,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
                     "satisfied": True,
                     "missing": [],
                     "reason": f"Satisfied alternative: {res['reason']}",
+                    "in_progress": [],
                 }
         missing = _dedupe_preserve_order(
             [item for res in results for item in res["missing"]]
@@ -546,6 +556,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
             "satisfied": False,
             "missing": missing,
             "reason": f"None of the alternative prerequisites were met: {reasons}",
+            "in_progress": [],
         }
 
     raise ValueError(f"Unknown AST node_type: {node_type!r}")
