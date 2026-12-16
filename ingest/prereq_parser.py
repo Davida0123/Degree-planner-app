@@ -32,6 +32,47 @@ EDITORIAL_NOTE_RE = re.compile(r"\s*\(\s*Note\s*:[^)]*\)", re.IGNORECASE)
 QUANTIFIER_RE = re.compile(
     r"\b(?:one\s+of|any\s+of|either\s+of|either)\b\s*", re.IGNORECASE
 )
+WORD_TO_INT = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "twelve": 12,
+    "fifteen": 15,
+    "eighteen": 18,
+    "twenty": 20,
+    "thirty": 30,
+    "forty-five": 45,
+    "sixty": 60,
+}
+ADVISORY_SEMI_RE = re.compile(
+    r";\s*[^;]*(?:strongly\s+recommended|recommended\s+background|will\s+be\s+given\s+preference|may\s+specify[^;]*recommended)[^;]*\.?$",
+    re.IGNORECASE,
+)
+AT_LEAST_N_PREFIX_RE = re.compile(
+    r"\b(?:at\s+least\s+)?(?:any\s+)?(two|three|four|five|six|[2-9])\s+of(?:\s+the\s+following(?:\s+courses)?)?\s*[:;]?\s*",
+    re.IGNORECASE,
+)
+LEVEL_HINT_RE = re.compile(
+    r"\b(?:\d00(?:\s*-\s*\d00)?\s*[-]?\s*level|any\s+(?:[A-Z]{3,4}(?:/[A-Z]{3,4})*\s+)?courses?)\b",
+    re.IGNORECASE,
+)
+CREDIT_HINT_RE = re.compile(r"\bcredits?\b", re.IGNORECASE)
+
+
+def _has_parseable_rule(text: str) -> bool:
+    return (
+        _has_course_code(text)
+        or bool(LEVEL_HINT_RE.search(text))
+        or bool(CREDIT_HINT_RE.search(text))
+        or bool(re.match(r"^\s*at\s+least\s+\d+\s+of\s*\(", text, re.IGNORECASE))
+    )
 
 
 def _has_course_code(text: str) -> bool:
@@ -323,25 +364,354 @@ def _make_logic_node(op: str, children: list[dict]) -> dict:
 
 
 def _clean_dangling_connectors(expr: str) -> str:
-    cleaned = re.sub(
-        r"^(?:in|for)\s+(?=\(|[A-Za-z]{3,4}\s+\d{3}(?![A-Za-z0-9]))",
-        "",
-        expr.strip(),
-        flags=re.IGNORECASE,
-    )
-    return cleaned.strip()
+    cleaned = expr.strip()
+    patterns = [
+        r"^(?:in|for)\s+(?:any\s+)?(?=\(|[A-Za-z]{3,4}\s+\d{3}(?![A-Za-z0-9])|at\s+least\s+\d+\s+of\s*\()",
+        r"^(?:in|for)\s+(?=(?:a|an|any|one|two|three|four|five|six|nine|twelve|fifteen|eighteen|twenty|thirty|forty-five|sixty|\d+(?:\.\d+)?)\s*(?:\d{3}(?:\s*-\s*\d{3})?\s*[-]?\s*level|credits?\b|(?:a|an|any)\s|\s*[A-Z]{3,4}(?:/[A-Z]{3,4})*\s+courses?))",
+        r"^(?:each\s+of|all\s+of|the\s+following\s*:)\s*",
+        r"^at\s+least\s+(?=\()",
+    ]
+    changed = True
+    while changed:
+        changed = False
+        for pat in patterns:
+            updated = re.sub(pat, "", cleaned, flags=re.IGNORECASE).strip()
+            if updated != cleaned:
+                cleaned = updated
+                changed = True
+    return cleaned
 
 
 def _unwrap_expr(expr: str) -> str:
     cleaned = expr.strip()
-    if cleaned.endswith(").") and _has_course_code(cleaned):
+    if cleaned.endswith(").") and _has_parseable_rule(cleaned):
         cleaned = cleaned[:-1].strip()
     return _strip_outer_parens(cleaned)
 
 
+def _protect_dept_lists(text: str) -> str:
+    """Join multi-department lists in level/credit phrases with '/' so 'or' does not split them."""
+    dept_list_re = re.compile(
+        r"\b("
+        r"any(?:\s+\d{3}(?:\s*-\s*\d{3})?\s*[-]?\s*level)?"
+        r"|(?:\d+|one|two|three|four|five|six|nine|twelve|fifteen|eighteen|twenty|thirty|forty-five|sixty)"
+        r"\s+credits?\s+(?:of|in)(?:\s+any(?:\s+combination\s+of)?)?"
+        r")\s+"
+        r"([A-Z]{3,4}(?!\s*\d{3})(?:\s*(?:,|/|\bor\b|\band\b)\s*[A-Z]{3,4}(?!\s*\d{3}))+)"
+        r"(?=\s+(?:courses?|not\s+including)\b|\s*[.,;)]|\s*$)",
+        re.IGNORECASE,
+    )
+
+    def _join_depts(match: re.Match) -> str:
+        prefix = match.group(1)
+        depts = re.findall(r"[A-Z]{3,4}", match.group(2).upper())
+        return f"{prefix} {'/'.join(depts)}"
+
+    return dept_list_re.sub(_join_depts, text)
+
+
+def _protect_exclusions(text: str) -> str:
+    """Wrap unparenthesized 'not including ...' course lists in parentheses."""
+    excl_re = re.compile(
+        r"(?<!\()\bnot\s+including\s+"
+        r"((?:[A-Za-z]{3,4}\s+\d{3}(?![A-Za-z0-9])(?:\s*(?:,|or|and)\s*)?)+)",
+        re.IGNORECASE,
+    )
+    return excl_re.sub(
+        lambda m: f"(not including {m.group(1).strip()})",
+        text,
+    )
+
+
+def _group_at_least_n(text: str) -> str:
+    """Normalize N-of-M course lists into 'at least N of (C1 or C2 or ...)'."""
+    out = []
+    i = 0
+    item_re = re.compile(
+        r"^(?:CR\s+in\s+)?[A-Za-z]{3,4}\s+\d{3}(?:__GRADE_(?:CR|[A-D][+-]?)__)?(?![A-Za-z0-9])",
+        re.IGNORECASE,
+    )
+    while i < len(text):
+        match = AT_LEAST_N_PREFIX_RE.match(text, i)
+        if not match:
+            out.append(text[i])
+            i += 1
+            continue
+
+        raw_num = match.group(1).lower()
+        count = WORD_TO_INT.get(raw_num) or int(raw_num)
+        j = match.end()
+        # Skip non-list phrasings like "two 200-level courses" or "two of the following" without courses
+        if re.match(r"^(?:a\s+|an\s+|any\s+|\d{3}-level)", text[j:], re.IGNORECASE):
+            out.append(text[i:match.end()])
+            i = match.end()
+            continue
+
+        items: list[str] = []
+        rel_depth = 0
+        pos = j
+        end_pos = j
+        while pos < len(text):
+            # Skip whitespace
+            while pos < len(text) and text[pos].isspace():
+                pos += 1
+            if pos >= len(text):
+                end_pos = pos
+                break
+            if text[pos] == ";":
+                end_pos = pos
+                break
+            if text[pos] == ")":
+                if rel_depth == 0:
+                    end_pos = pos
+                    break
+            item_match = item_re.match(text[pos:])
+            if not item_match:
+                break
+            items.append(item_match.group(0).strip())
+            pos += item_match.end()
+            end_pos = pos
+
+            # Look for separator (',', 'and', 'or') before the next item
+            sep_match = re.match(r"^\s*(?:,\s*(?:and|or)\b|,|\band\b|\bor\b)\s*", text[pos:], re.IGNORECASE)
+            if not sep_match:
+                if pos < len(text) and text[pos] == ".":
+                    end_pos = pos
+                break
+            next_start = pos + sep_match.end()
+            if not item_re.match(text[next_start:]):
+                # Do not consume trailing ' and consent of the department.'
+                end_pos = pos
+                break
+            pos = next_start
+
+        if len(items) >= 2:
+            out.append(f"at least {count} of ({' or '.join(items)})")
+            i = end_pos
+        else:
+            out.append(text[i:match.end()])
+            i = match.end()
+
+    return "".join(out)
+
+
+def _preprocess_for_ast(text: str) -> str:
+    cleaned = ADVISORY_SEMI_RE.sub("", text).strip()
+    if not cleaned or not _has_parseable_rule(cleaned):
+        cleaned = text
+    cleaned = re.sub(r"\s*,?\s+\bplus\b\s+", " and ", cleaned, flags=re.IGNORECASE)
+    cleaned = _protect_dept_lists(cleaned)
+    cleaned = _protect_exclusions(cleaned)
+    cleaned = _group_at_least_n(cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _parse_number_or_word(token: str) -> int | None:
+    low = token.strip().lower()
+    if low.isdigit():
+        return int(low)
+    return WORD_TO_INT.get(low)
+
+
+def _extract_exclusions(expr: str) -> tuple[list[str], str]:
+    excl: list[str] = []
+    cleaned = expr
+    for pat in (
+        r"\(\s*not\s+including\s+([^)]+)\)",
+        r",?\s*\bnot\s+including\s+([^.;)]+)",
+    ):
+        for match in re.finditer(pat, cleaned, re.IGNORECASE):
+            for c in COURSE_CODE_RE.finditer(match.group(1)):
+                excl.append(f"{c.group(1).upper()} {c.group(2)}")
+        cleaned = re.sub(pat, "", cleaned, flags=re.IGNORECASE)
+    return _dedupe_preserve_order(excl), re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _parse_at_least_n(expr: str, current_grade: str) -> dict | None:
+    candidate = expr[:-1].strip() if expr.endswith(".") else expr.strip()
+    match = re.fullmatch(r"at\s+least\s+(\d+)\s+of\s*\((.*)\)", candidate, re.IGNORECASE)
+    if not match:
+        return None
+    count = int(match.group(1))
+    inner = match.group(2).strip()
+    parts = split_at_top_level(inner, r"\bor\b")
+    if len(parts) < 2:
+        return None
+    children = [_parse_expr(p, current_grade) for p in parts]
+    return {
+        "node_type": "AT_LEAST_N",
+        "count": count,
+        "children": children,
+    }
+
+
+def _parse_credit_check(expr: str, current_grade: str) -> dict | None:
+    if not CREDIT_HINT_RE.search(expr):
+        return None
+    # Guard against high school / program prose or four-digit codes like CSE 2120
+    if re.search(r"\b[A-Za-z]{3,4}\s+\d{4}\b", expr):
+        return None
+    if re.search(
+        r"\b(?:non-|standing|student|program|major|minor|consent|permission|approval|relevant|senior|junior|intermediate)\b",
+        expr,
+        re.IGNORECASE,
+    ):
+        return None
+
+    exclude, body = _extract_exclusions(expr)
+    # If there's still a positive "including" clause, leave as MANUAL_APPROVAL
+    if re.search(r"\bincluding\b", body, re.IGNORECASE):
+        return None
+
+    body = body.rstrip(".").strip()
+    credit_match = re.match(
+        r"^(?:(?:completion\s+of|a\s+minimum\s+of|minimum\s+of|at\s+least)\s+)?"
+        r"(\d+(?:\.\d+)?|one|two|three|four|five|six|nine|twelve|fifteen|eighteen|twenty|thirty|forty-five|sixty)"
+        r"\s+credits?\b(.*)$",
+        body,
+        re.IGNORECASE,
+    )
+    if not credit_match:
+        return None
+
+    raw_num = credit_match.group(1).lower()
+    if raw_num in WORD_TO_INT:
+        min_credits = float(WORD_TO_INT[raw_num])
+    else:
+        min_credits = float(raw_num)
+
+    rest = credit_match.group(2).strip()
+    rest = re.sub(
+        r"^(?:of|in)\s+(?:any\s+combination\s+of\s+)?(?:university\s+)?",
+        "",
+        rest,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    min_level: int | None = None
+    max_level: int | None = None
+    lvl_match = re.match(
+        r"^(\d00)(?:\s*-\s*(\d00))?\s*[-]?\s*level(?:\s+or\s+higher)?\s*",
+        rest,
+        re.IGNORECASE,
+    )
+    if lvl_match:
+        min_level = int(lvl_match.group(1))
+        if lvl_match.group(2):
+            max_level = int(lvl_match.group(2)) + 99
+        elif re.search(r"\bor\s+higher\b", lvl_match.group(0), re.IGNORECASE):
+            max_level = 999
+        else:
+            max_level = min_level + 99
+        rest = rest[lvl_match.end():].strip()
+
+    departments: list[str] = []
+    if rest:
+        dept_match = re.match(
+            r"^([A-Z]{3,4}(?:/[A-Z]{3,4})*)\b(.*)$",
+            rest,
+        )
+        if dept_match:
+            departments = dept_match.group(1).split("/")
+            rest = dept_match.group(2).strip()
+
+    rest = re.sub(r"^(?:courses?|coursework)\b", "", rest, flags=re.IGNORECASE).strip()
+    if rest:
+        return None
+
+    return {
+        "node_type": "CREDIT_CHECK",
+        "min_credits": min_credits,
+        "departments": departments,
+        "min_level": min_level,
+        "max_level": max_level,
+        "min_grade": current_grade,
+        "exclude": exclude,
+    }
+
+
+def _parse_level_check(expr: str, current_grade: str) -> dict | None:
+    if CREDIT_HINT_RE.search(expr):
+        return None
+    if re.search(
+        r"\b(?:standing|admission|student|program|major|minor|consent|permission|approval|preference|recommended|lab|relevant|topic|including)\b",
+        expr,
+        re.IGNORECASE,
+    ) and not re.search(r"\bnot\s+including\b", expr, re.IGNORECASE):
+        return None
+
+    exclude, body = _extract_exclusions(expr)
+    body = body.rstrip(".").strip()
+    if not body:
+        return None
+
+    # Strip optional leading quantifier/article
+    count = 1
+    lead_match = re.match(
+        r"^(?:at\s+least\s+)?(?:any\s+)?(one|two|three|four|five|six|a|an|\d+)\s+",
+        body,
+        re.IGNORECASE,
+    )
+    if lead_match:
+        tok = lead_match.group(1).lower()
+        if tok not in {"a", "an"}:
+            parsed = _parse_number_or_word(tok)
+            if parsed is None:
+                return None
+            count = parsed
+        body = body[lead_match.end():].strip()
+    elif re.match(r"^any\s+", body, re.IGNORECASE):
+        body = re.sub(r"^any\s+", "", body, flags=re.IGNORECASE).strip()
+
+    min_level = 100
+    max_level = 999
+    has_level = False
+
+    lvl_match = re.match(
+        r"^(\d00)(?:\s*-\s*(\d00))?\s*[-]?\s*level(?:\s+or\s+higher)?\b\s*",
+        body,
+        re.IGNORECASE,
+    )
+    if lvl_match:
+        has_level = True
+        min_level = int(lvl_match.group(1))
+        if lvl_match.group(2):
+            max_level = int(lvl_match.group(2)) + 99
+        elif re.search(r"\bor\s+higher\b", lvl_match.group(0), re.IGNORECASE):
+            max_level = 999
+        else:
+            max_level = min_level + 99
+        body = body[lvl_match.end():].strip()
+
+    # Handle "a 100-level course in ANTH" vs "a 300-level CMPT course" vs "any CMPT/ENGL course"
+    body = re.sub(r"^courses?\s+(?:in|of)\s+", "", body, flags=re.IGNORECASE).strip()
+    departments: list[str] = []
+    dept_match = re.match(r"^([A-Z]{3,4}(?:/[A-Z]{3,4})*)\b(.*)$", body)
+    if dept_match:
+        departments = dept_match.group(1).split("/")
+        body = dept_match.group(2).strip()
+
+    body = re.sub(r"^courses?\b", "", body, flags=re.IGNORECASE).strip()
+    if body:
+        return None
+    if not has_level and not departments:
+        return None
+
+    return {
+        "node_type": "LEVEL_CHECK",
+        "departments": departments,
+        "min_level": min_level,
+        "max_level": max_level,
+        "count": count,
+        "min_grade": current_grade,
+        "exclude": exclude,
+    }
+
+
 def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
     expr = _unwrap_expr(expr)
-    if not _has_course_code(expr):
+    if not _has_parseable_rule(expr):
         return make_course_node(expr)
 
     # 1. Handle top-level semicolons before splitting on 'or'/'and'.
@@ -383,8 +753,13 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
     expr = _clean_dangling_connectors(expr)
     expr = _unwrap_expr(expr)
 
-    if not _has_course_code(expr):
+    if not _has_parseable_rule(expr):
         return make_course_node(expr)
+
+    # Check AT_LEAST_N before top-level OR/AND since its children live inside parens.
+    at_least_node = _parse_at_least_n(expr, current_grade)
+    if at_least_node is not None:
+        return at_least_node
 
     # 3. Lowest precedence binary operator: OR
     or_parts = split_at_top_level(expr, r"\bor\b")
@@ -400,12 +775,20 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
             "AND", [_parse_expr(part, current_grade) for part in and_parts]
         )
 
-    # 5. Leaf node: single COURSE_CHECK or fallback MANUAL_APPROVAL
+    # 5. Leaf node: single COURSE_CHECK, CREDIT_CHECK, LEVEL_CHECK, or fallback MANUAL_APPROVAL
     leaf_candidate = expr[:-1].strip() if expr.endswith(".") else expr.strip()
     tagged = extract_grade_requirements(leaf_candidate, default_grade=current_grade)
     node = make_course_node(tagged)
     if node["node_type"] == "COURSE_CHECK":
         return node
+
+    credit_node = _parse_credit_check(expr, current_grade)
+    if credit_node is not None:
+        return credit_node
+
+    level_node = _parse_level_check(expr, current_grade)
+    if level_node is not None:
+        return level_node
 
     return make_course_node(expr)
 
@@ -413,7 +796,7 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
 def parse_prereq_to_ast(raw: str) -> dict:
     """
     Parses a raw MacEwan prerequisite string into a nested logical AST.
-    Node types: AND, OR, COURSE_CHECK (course_code, min_grade), MANUAL_APPROVAL (raw_text).
+    Node types: NONE, AND, OR, COURSE_CHECK, LEVEL_CHECK, CREDIT_CHECK, AT_LEAST_N, MANUAL_APPROVAL.
     """
     if raw is None or not isinstance(raw, str):
         return {"node_type": "NONE"}
@@ -424,11 +807,12 @@ def parse_prereq_to_ast(raw: str) -> dict:
 
     without_notes = EDITORIAL_NOTE_RE.sub("", normalized)
     without_notes = re.sub(r"\s+", " ", without_notes).strip()
-    if _has_course_code(without_notes):
+    if _has_parseable_rule(without_notes):
         cleaned = without_notes
     else:
         cleaned = normalized
 
+    cleaned = _preprocess_for_ast(cleaned)
     # Tag trailing inline grades before splitting on 'or' so "B or better" stays intact.
     cleaned = _tag_trailing_grades(cleaned)
     return _parse_expr(cleaned, inherited_grade="D")
@@ -655,6 +1039,194 @@ def _evaluate_node(
             "missing": missing,
             "reason": f"None of the alternative prerequisites were met: {reasons}",
             "in_progress": in_progress,
+        }
+
+    if node_type == "AT_LEAST_N":
+        count = int(node.get("count", 1))
+        children = node.get("children", [])
+        results = [
+            _evaluate_node(
+                child,
+                taken_norm,
+                allow_in_progress=allow_in_progress,
+                course_credits=course_credits,
+                default_credits=default_credits,
+            )
+            for child in children
+        ]
+        completed_ok = [r for r in results if r["satisfied"] and not r.get("in_progress")]
+        ip_ok = [r for r in results if r["satisfied"] and r.get("in_progress")]
+        failed = [r for r in results if not r["satisfied"]]
+
+        if len(completed_ok) >= count:
+            return {
+                "satisfied": True,
+                "missing": [],
+                "reason": f"Satisfied at least {count} of {len(children)} requirements.",
+                "in_progress": [],
+            }
+
+        if len(completed_ok) + len(ip_ok) >= count:
+            needed_ip = count - len(completed_ok)
+            used_ip = _dedupe_preserve_order(
+                [item for r in ip_ok[:needed_ip] for item in r.get("in_progress", [])]
+            )
+            return {
+                "satisfied": True,
+                "missing": [],
+                "reason": (
+                    f"Conditionally satisfied at least {count} of {len(children)} "
+                    f"requirements (with in-progress courses)."
+                ),
+                "in_progress": used_ip,
+            }
+
+        missing = _dedupe_preserve_order(
+            [item for res in failed for item in res["missing"]]
+        )
+        all_ip = _dedupe_preserve_order(
+            [item for res in results for item in res.get("in_progress", [])]
+        )
+        met = len(completed_ok) + len(ip_ok)
+        return {
+            "satisfied": False,
+            "missing": missing,
+            "reason": f"Only {met} of {count} required options satisfied.",
+            "in_progress": all_ip,
+        }
+
+    if node_type == "LEVEL_CHECK":
+        departments = [d.strip().upper() for d in node.get("departments", [])]
+        min_level = int(node.get("min_level", 100))
+        max_level = int(node.get("max_level", 999))
+        count = int(node.get("count", 1))
+        min_grade = node.get("min_grade", "D").strip().upper()
+        exclude = {
+            re.sub(r"\s+", " ", c.strip()).upper() for c in node.get("exclude", [])
+        }
+
+        matches: list[tuple[bool, str]] = []
+        for code, actual_grade in sorted(taken_norm.items()):
+            code_match = re.fullmatch(r"([A-Z]{3,4})\s+(\d{3})", code)
+            if not code_match:
+                continue
+            dept, num_str = code_match.group(1), code_match.group(2)
+            num = int(num_str)
+            if code in exclude:
+                continue
+            if departments and dept not in departments:
+                continue
+            if not (min_level <= num <= max_level):
+                continue
+            ok, used_ip, _ = grade_satisfies(
+                actual_grade, min_grade, allow_in_progress=allow_in_progress
+            )
+            if ok:
+                matches.append((used_ip, code))
+
+        # Prefer completed courses before IP courses
+        matches.sort(key=lambda item: (item[0], item[1]))
+        dept_desc = "/".join(departments) if departments else "any"
+        level_desc = (
+            f"{min_level}-{max_level} level"
+            if max_level < 999 and max_level != min_level + 99
+            else (f"{min_level}-level" if max_level == min_level + 99 else f"{min_level}-level+")
+        )
+        if min_level == 100 and max_level == 999 and departments:
+            desc = f"{count} {dept_desc} course(s) (min grade {min_grade})"
+        else:
+            desc = f"{count} {level_desc} {dept_desc} course(s) (min grade {min_grade})"
+
+        if len(matches) >= count:
+            chosen = matches[:count]
+            used_ip = [code for is_ip, code in chosen if is_ip]
+            return {
+                "satisfied": True,
+                "missing": [],
+                "reason": f"Satisfied {desc} with {', '.join(c for _, c in chosen)}.",
+                "in_progress": used_ip,
+            }
+
+        all_ip = [code for is_ip, code in matches if is_ip]
+        return {
+            "satisfied": False,
+            "missing": [desc],
+            "reason": f"Missing {desc} ({len(matches)}/{count} met).",
+            "in_progress": all_ip,
+        }
+
+    if node_type == "CREDIT_CHECK":
+        min_credits = float(node.get("min_credits", 0))
+        departments = [d.strip().upper() for d in node.get("departments", [])]
+        min_level = node.get("min_level")
+        max_level = node.get("max_level")
+        min_grade = node.get("min_grade", "D").strip().upper()
+        exclude = {
+            re.sub(r"\s+", " ", c.strip()).upper() for c in node.get("exclude", [])
+        }
+
+        matches_cr: list[tuple[bool, str, float]] = []
+        for code, actual_grade in sorted(taken_norm.items()):
+            code_match = re.fullmatch(r"([A-Z]{3,4})\s+(\d{3})", code)
+            if not code_match:
+                continue
+            dept, num_str = code_match.group(1), code_match.group(2)
+            num = int(num_str)
+            if code in exclude:
+                continue
+            if departments and dept not in departments:
+                continue
+            if min_level is not None and num < int(min_level):
+                continue
+            if max_level is not None and num > int(max_level):
+                continue
+            ok, used_ip, _ = grade_satisfies(
+                actual_grade, min_grade, allow_in_progress=allow_in_progress
+            )
+            if ok:
+                cr = (
+                    course_credits.get(code, default_credits)
+                    if course_credits is not None
+                    else default_credits
+                )
+                matches_cr.append((used_ip, code, float(cr)))
+
+        matches_cr.sort(key=lambda item: (item[0], item[1]))
+        completed_total = sum(cr for is_ip, _, cr in matches_cr if not is_ip)
+        ip_matches = [(code, cr) for is_ip, code, cr in matches_cr if is_ip]
+        total_with_ip = completed_total + sum(cr for _, cr in ip_matches)
+
+        dept_desc = f" in {'/'.join(departments)}" if departments else ""
+        desc = f"{min_credits:g} credits{dept_desc} (min grade {min_grade})"
+
+        if completed_total >= min_credits:
+            return {
+                "satisfied": True,
+                "missing": [],
+                "reason": f"Satisfied {desc} ({completed_total:g} credits completed).",
+                "in_progress": [],
+            }
+
+        if total_with_ip >= min_credits:
+            running = completed_total
+            used_ip: list[str] = []
+            for code, cr in ip_matches:
+                used_ip.append(code)
+                running += cr
+                if running >= min_credits:
+                    break
+            return {
+                "satisfied": True,
+                "missing": [],
+                "reason": f"Conditionally satisfied {desc} ({total_with_ip:g} credits including in-progress).",
+                "in_progress": used_ip,
+            }
+
+        return {
+            "satisfied": False,
+            "missing": [desc],
+            "reason": f"Missing {desc} ({total_with_ip:g}/{min_credits:g} credits).",
+            "in_progress": [code for code, _ in ip_matches],
         }
 
     raise ValueError(f"Unknown AST node_type: {node_type!r}")

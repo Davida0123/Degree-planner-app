@@ -423,3 +423,298 @@ def test_evaluate_in_progress_ip_handling():
     )
     assert or_res["satisfied"] is True
     assert or_res["in_progress"] == []
+
+
+
+def level_check(
+    departments: list[str],
+    min_level: int,
+    max_level: int,
+    count: int = 1,
+    min_grade: str = "D",
+    exclude: list[str] | None = None,
+) -> dict:
+    return {
+        "node_type": "LEVEL_CHECK",
+        "departments": departments,
+        "min_level": min_level,
+        "max_level": max_level,
+        "count": count,
+        "min_grade": min_grade,
+        "exclude": exclude or [],
+    }
+
+
+def credit_check(
+    min_credits: float,
+    departments: list[str] | None = None,
+    min_level: int | None = None,
+    max_level: int | None = None,
+    min_grade: str = "D",
+    exclude: list[str] | None = None,
+) -> dict:
+    return {
+        "node_type": "CREDIT_CHECK",
+        "min_credits": min_credits,
+        "departments": departments or [],
+        "min_level": min_level,
+        "max_level": max_level,
+        "min_grade": min_grade,
+        "exclude": exclude or [],
+    }
+
+
+def at_least_n(count: int, *children: dict) -> dict:
+    return {
+        "node_type": "AT_LEAST_N",
+        "count": count,
+        "children": list(children),
+    }
+
+
+def test_parse_level_check_cases():
+    # CMPT 311
+    raw_311 = (
+        "Minimum grade of C- in any 200-level course "
+        "(Note: this is a third year course, It is recommended that students taking this course "
+        "have at least 48 credits in their program of study)."
+    )
+    assert parse_prereq_to_ast(raw_311) == level_check([], 200, 299, 1, "C-")
+
+    # CMPT 491
+    assert parse_prereq_to_ast(
+        "Minimum grades of C- in STAT 151, CMPT 291, and in a 300-level CMPT course."
+    ) == logic(
+        "AND",
+        course("STAT 151", "C-"),
+        course("CMPT 291", "C-"),
+        level_check(["CMPT"], 300, 399, 1, "C-"),
+    )
+
+    # CMPT 455
+    raw_455 = (
+        "Minimum grades of C- in (CMPT 340 and STAT 151), or (MATH 335 and CMPT 200), "
+        "or (one of MATH 120 or MATH 125 and STAT 266 and a 300-level CMPT not including CMPT 310)."
+    )
+    assert parse_prereq_to_ast(raw_455) == logic(
+        "OR",
+        logic("AND", course("CMPT 340", "C-"), course("STAT 151", "C-")),
+        logic("AND", course("MATH 335", "C-"), course("CMPT 200", "C-")),
+        logic(
+            "AND",
+            logic("OR", course("MATH 120", "C-"), course("MATH 125", "C-")),
+            course("STAT 266", "C-"),
+            level_check(["CMPT"], 300, 399, 1, "C-", ["CMPT 310"]),
+        ),
+    )
+
+    # CMPT 230
+    assert parse_prereq_to_ast(
+        "Minimum grade of C- in any CMPT or ENGL course or in either PSYC 104 or PSYC 105."
+    ) == logic(
+        "OR",
+        level_check(["CMPT", "ENGL"], 100, 999, 1, "C-"),
+        course("PSYC 104", "C-"),
+        course("PSYC 105", "C-"),
+    )
+
+    # Range and inverted phrasing
+    assert parse_prereq_to_ast("any 100-200 level BCSC course") == level_check(
+        ["BCSC"], 100, 299, 1, "D"
+    )
+    assert parse_prereq_to_ast("a 100-level course in ANTH") == level_check(
+        ["ANTH"], 100, 199, 1, "D"
+    )
+    assert parse_prereq_to_ast(
+        "Minimum grades of C- in a 200-level CHEM course and a 200-level EASC course."
+    ) == logic(
+        "AND",
+        level_check(["CHEM"], 200, 299, 1, "C-"),
+        level_check(["EASC"], 200, 299, 1, "C-"),
+    )
+
+
+def test_evaluate_level_check():
+    node = level_check(["CMPT"], 300, 399, 1, "C-", ["CMPT 310"])
+    # Excluded course does not satisfy
+    res_excl = evaluate_ast(node, {"CMPT 310": "A+"})
+    assert res_excl["satisfied"] is False
+    assert res_excl["missing"]
+
+    # Wrong level / wrong dept / low grade do not satisfy
+    assert evaluate_ast(node, {"CMPT 200": "A", "MATH 335": "A", "CMPT 305": "D+"})["satisfied"] is False
+
+    # Valid 300-level CMPT with C- satisfies
+    assert evaluate_ast(node, {"CMPT 310": "A", "CMPT 305": "C-"})["satisfied"] is True
+
+    # In-progress behavior
+    assert evaluate_ast(node, {"CMPT 305": "IP"})["satisfied"] is False
+    res_ip = evaluate_ast(node, {"CMPT 305": "IP"}, allow_in_progress=True)
+    assert res_ip["satisfied"] is True
+    assert res_ip["in_progress"] == ["CMPT 305"]
+
+
+def test_parse_credit_check_cases():
+    assert parse_prereq_to_ast("Completion of 30 credits.") == credit_check(30.0)
+    assert parse_prereq_to_ast("A minimum of 45 credits or consent of the department.") == logic(
+        "OR",
+        credit_check(45.0),
+        manual("consent of the department."),
+    )
+    assert parse_prereq_to_ast(
+        "Minimum grades of C- in 9 credits of CRWR courses and consent of the department."
+    ) == logic(
+        "AND",
+        credit_check(9.0, ["CRWR"], min_grade="C-"),
+        manual("consent of the department."),
+    )
+    assert parse_prereq_to_ast(
+        "Minimum grades of C- in 6 credits of 300-level ANTH and consent of the department."
+    ) == logic(
+        "AND",
+        credit_check(6.0, ["ANTH"], 300, 399, "C-"),
+        manual("consent of the department."),
+    )
+    assert parse_prereq_to_ast(
+        "3 credits of ENGL (not including ENGL 108 or ENGL 111 or ENGL 211)"
+    ) == credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111", "ENGL 211"])
+    assert parse_prereq_to_ast("Three credits of ENGL") == credit_check(3.0, ["ENGL"])
+
+    # High school CSE 2120 phrase must still remain MANUAL_APPROVAL
+    ast_103 = parse_prereq_to_ast(
+        "A minimum grade of C- in CMPT 101 or ENCP 100 or "
+        "three credits of intermediate CSE including CSE 2120."
+    )
+    assert ast_103 == logic(
+        "OR",
+        course("CMPT 101", "C-"),
+        course("ENCP 100", "C-"),
+        manual("three credits of intermediate CSE including CSE 2120."),
+    )
+
+
+def test_evaluate_credit_check():
+    node = credit_check(6.0, ["ENGL"], exclude=["ENGL 108"], min_grade="C-")
+    taken = {"ENGL 108": "A", "ENGL 102": "C-", "ENGL 103": "D+", "ENGL 219": "B"}
+    res_pass = evaluate_ast(node, taken)
+    assert res_pass["satisfied"] is True
+    assert res_pass["missing"] == []
+
+    # Custom 1.5-credit courses fall short of 6.0
+    res_short = evaluate_ast(
+        node,
+        {"ENGL 102": "C-", "ENGL 219": "B"},
+        course_credits={"ENGL 102": 1.5, "ENGL 219": 3.0},
+    )
+    assert res_short["satisfied"] is False
+    assert res_short["missing"]
+
+    # IP courses with allow_in_progress=True
+    res_ip = evaluate_ast(
+        node,
+        {"ENGL 102": "C-", "ENGL 219": "IP"},
+        allow_in_progress=True,
+    )
+    assert res_ip["satisfied"] is True
+    assert res_ip["in_progress"] == ["ENGL 219"]
+
+
+def test_parse_at_least_n_cases():
+    assert parse_prereq_to_ast(
+        "Minimum grade of C- in two of the following: BCSC 340, BCSC 440, BCSC 441, BCSC 411."
+    ) == at_least_n(
+        2,
+        course("BCSC 340", "C-"),
+        course("BCSC 440", "C-"),
+        course("BCSC 441", "C-"),
+        course("BCSC 411", "C-"),
+    )
+
+    assert parse_prereq_to_ast(
+        "A minimum grade of C- in any two of BIOL 310, BIOL 312, BIOL 314, or BIOL 422, "
+        "and consent of the department."
+    ) == logic(
+        "AND",
+        at_least_n(
+            2,
+            course("BIOL 310", "C-"),
+            course("BIOL 312", "C-"),
+            course("BIOL 314", "C-"),
+            course("BIOL 422", "C-"),
+        ),
+        manual("consent of the department."),
+    )
+
+    raw_mark = (
+        "MARK 310; MARK 312; two of: MARK 403, MARK 412 or MARK 416; "
+        "and two of: MARK 414, MARK 418, MARK 420."
+    )
+    assert parse_prereq_to_ast(raw_mark) == logic(
+        "AND",
+        course("MARK 310", "D"),
+        course("MARK 312", "D"),
+        at_least_n(2, course("MARK 403"), course("MARK 412"), course("MARK 416")),
+        at_least_n(2, course("MARK 414"), course("MARK 418"), course("MARK 420")),
+    )
+
+    raw_426 = (
+        "Minimum of C- in two of the following; BCSC 205, BCSC 312, BCSC 313 or CR in BCSC 397."
+    )
+    assert parse_prereq_to_ast(raw_426) == at_least_n(
+        2,
+        course("BCSC 205", "C-"),
+        course("BCSC 312", "C-"),
+        course("BCSC 313", "C-"),
+        course("BCSC 397", "CR"),
+    )
+
+
+def test_evaluate_at_least_n():
+    node = at_least_n(
+        2,
+        course("BCSC 340", "C-"),
+        course("BCSC 440", "C-"),
+        course("BCSC 441", "C-"),
+    )
+    assert evaluate_ast(node, {})["satisfied"] is False
+    res_one = evaluate_ast(node, {"BCSC 340": "A"})
+    assert res_one["satisfied"] is False
+    assert res_one["missing"] == ["BCSC 440", "BCSC 441"]
+
+    res_two = evaluate_ast(node, {"BCSC 340": "A", "BCSC 440": "C-"})
+    assert res_two["satisfied"] is True
+    assert res_two["missing"] == []
+
+    # Prefers completed courses over IP when 2 completed already satisfy
+    res_pref = evaluate_ast(
+        node,
+        {"BCSC 340": "A", "BCSC 440": "C-", "BCSC 441": "IP"},
+        allow_in_progress=True,
+    )
+    assert res_pref["satisfied"] is True
+    assert res_pref["in_progress"] == []
+
+    # Uses IP only when needed to reach count
+    res_uses_ip = evaluate_ast(
+        node,
+        {"BCSC 340": "A", "BCSC 441": "IP"},
+        allow_in_progress=True,
+    )
+    assert res_uses_ip["satisfied"] is True
+    assert res_uses_ip["in_progress"] == ["BCSC 441"]
+
+
+def test_quick_normalization_wins():
+    assert parse_prereq_to_ast("ECCS 102, plus a minimum grade of C in ECCS 120") == logic(
+        "AND",
+        course("ECCS 102", "D"),
+        course("ECCS 120", "C"),
+    )
+    assert parse_prereq_to_ast(
+        "ACCT 316; ACCT 350 or ACCT 442 are strongly recommended for this course."
+    ) == course("ACCT 316", "D")
+    assert parse_prereq_to_ast("at least (BIOL 310 or BIOL 312)") == logic(
+        "OR",
+        course("BIOL 310", "D"),
+        course("BIOL 312", "D"),
+    )
