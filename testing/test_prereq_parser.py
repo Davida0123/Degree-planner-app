@@ -1,6 +1,6 @@
 import pytest
 
-from ingest.prereq_parser import parse_prereq_to_ast
+from ingest.prereq_parser import evaluate_ast, parse_prereq_to_ast
 
 
 def course(code: str, min_grade: str = "D") -> dict:
@@ -233,3 +233,114 @@ def test_manual_approval_and_word_boundary_regressions():
     )
     for text in collect_manual_texts(ast_major) + collect_manual_texts(ast_103):
         assert "__GRADE_" not in text
+
+
+
+GRADE_ORDER = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "F"]
+
+
+@pytest.mark.parametrize("idx", range(len(GRADE_ORDER) - 1))
+def test_evaluate_ast_adjacent_grade_order(idx):
+    higher = GRADE_ORDER[idx]
+    lower = GRADE_ORDER[idx + 1]
+    node = course("CMPT 200", min_grade=higher)
+
+    assert evaluate_ast(node, {"CMPT 200": higher})["satisfied"] is True
+    res_lower = evaluate_ast(node, {"CMPT 200": lower})
+    assert res_lower["satisfied"] is False
+    assert res_lower["missing"] == ["CMPT 200"]
+
+    node_lower = course("CMPT 200", min_grade=lower)
+    assert evaluate_ast(node_lower, {"CMPT 200": higher})["satisfied"] is True
+
+
+def test_evaluate_cmpt_315():
+    ast = parse_prereq_to_ast("Minimum grade of C- in CMPT 291 and CMPT 305.")
+
+    res_pass = evaluate_ast(ast, {"CMPT 291": "C-", "CMPT 305": "B"})
+    assert res_pass["satisfied"] is True
+    assert res_pass["missing"] == []
+    assert isinstance(res_pass["reason"], str) and res_pass["reason"]
+
+    res_missing_one = evaluate_ast(ast, {"CMPT 291": "A"})
+    assert res_missing_one["satisfied"] is False
+    assert res_missing_one["missing"] == ["CMPT 305"]
+
+    res_low_grade = evaluate_ast(ast, {"CMPT 291": "D+", "CMPT 305": "C-"})
+    assert res_low_grade["satisfied"] is False
+    assert res_low_grade["missing"] == ["CMPT 291"]
+
+    res_missing_both = evaluate_ast(ast, {})
+    assert res_missing_both["satisfied"] is False
+    assert res_missing_both["missing"] == ["CMPT 291", "CMPT 305"]
+
+
+def test_evaluate_c_minus_scope():
+    ast = parse_prereq_to_ast("A minimum grade of C- in CMPT 101 or ENCP 100")
+
+    assert evaluate_ast(ast, {"ENCP 100": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast, {"CMPT 101": "B+"})["satisfied"] is True
+
+    res_low = evaluate_ast(ast, {"CMPT 101": "D+"})
+    assert res_low["satisfied"] is False
+    assert res_low["missing"] == ["CMPT 101", "ENCP 100"]
+
+    res_empty = evaluate_ast(ast, {})
+    assert res_empty["satisfied"] is False
+    assert res_empty["missing"] == ["CMPT 101", "ENCP 100"]
+
+
+def test_evaluate_one_of_grouping():
+    ast = parse_prereq_to_ast("One of CMPT 101 or 103, and one of MATH 114 or 120")
+
+    res_partial = evaluate_ast(ast, {"CMPT 101": "A"})
+    assert res_partial["satisfied"] is False
+    assert res_partial["missing"] == ["MATH 114", "MATH 120"]
+
+    res_pass = evaluate_ast(ast, {"CMPT 101": "D", "MATH 120": "C"})
+    assert res_pass["satisfied"] is True
+    assert res_pass["missing"] == []
+
+    res_fail_second = evaluate_ast(ast, {"CMPT 103": "B", "MATH 114": "F"})
+    assert res_fail_second["satisfied"] is False
+    assert res_fail_second["missing"] == ["MATH 114", "MATH 120"]
+
+
+def test_evaluate_consent_and_mixed_or():
+    consent_ast = parse_prereq_to_ast("Consent of department.")
+    res_consent = evaluate_ast(consent_ast, {"CMPT 101": "A+"})
+    assert res_consent["satisfied"] is False
+    assert res_consent["missing"] == ["Consent of department."]
+    assert "Consent of department." in res_consent["reason"]
+
+    mixed_ast = parse_prereq_to_ast(
+        "A minimum grade of C- in CMPT 101 or ENCP 100 or "
+        "three credits of intermediate CSE including CSE 2120."
+    )
+    assert evaluate_ast(mixed_ast, {"CMPT 101": "C-"})["satisfied"] is True
+    res_mixed_fail = evaluate_ast(mixed_ast, {})
+    assert res_mixed_fail["satisfied"] is False
+    assert res_mixed_fail["missing"] == [
+        "CMPT 101",
+        "ENCP 100",
+        "three credits of intermediate CSE including CSE 2120.",
+    ]
+
+
+def test_evaluate_empty_na_and_edge_cases():
+    for raw in ["", "N/A", "n/a"]:
+        res = evaluate_ast(parse_prereq_to_ast(raw), {})
+        assert res["satisfied"] is True
+        assert res["missing"] == []
+        assert res["reason"]
+
+    assert evaluate_ast(None, {})["satisfied"] is True
+
+    # Normalized taken keys and grade strings
+    ast = parse_prereq_to_ast("Minimum grade of C- in CMPT 291 and CMPT 305.")
+    assert evaluate_ast(ast, {"cmpt  291": " c- ", "CMPT 305": "b"})["satisfied"] is True
+
+    # Unrecognized grade letter like "W" (withdrawn) is not satisfied
+    res_w = evaluate_ast(course("CMPT 200", "D"), {"CMPT 200": "W"})
+    assert res_w["satisfied"] is False
+    assert res_w["missing"] == ["CMPT 200"]

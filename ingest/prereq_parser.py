@@ -422,3 +422,139 @@ def parse_prereq_to_ast(raw: str) -> dict:
     # Tag trailing inline grades before splitting on 'or' so "B or better" stays intact.
     cleaned = _tag_trailing_grades(cleaned)
     return _parse_expr(cleaned, inherited_grade="D")
+
+
+
+GRADE_ORDER = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "F"]
+GRADE_RANK = {
+    grade: rank for rank, grade in enumerate(reversed(GRADE_ORDER), start=1)
+}
+
+
+def _normalize_taken(taken: dict[str, str] | None) -> dict[str, str]:
+    if not taken:
+        return {}
+    normalized: dict[str, str] = {}
+    for code, grade in taken.items():
+        clean_code = re.sub(r"\s+", " ", str(code).strip()).upper()
+        clean_grade = str(grade).strip().upper()
+        normalized[clean_code] = clean_grade
+    return normalized
+
+
+def _dedupe_preserve_order(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(items))
+
+
+def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
+    if not node:
+        return {
+            "satisfied": True,
+            "missing": [],
+            "reason": "No prerequisites required.",
+        }
+
+    node_type = node.get("node_type")
+
+    if node_type == "COURSE_CHECK":
+        course_code = re.sub(r"\s+", " ", node["course_code"].strip()).upper()
+        min_grade = node.get("min_grade", "D").strip().upper()
+        required_rank = GRADE_RANK.get(min_grade)
+        if required_rank is None:
+            raise ValueError(f"Unknown minimum grade: {min_grade!r}")
+
+        actual_grade = taken_norm.get(course_code)
+        if actual_grade is None:
+            return {
+                "satisfied": False,
+                "missing": [course_code],
+                "reason": f"Missing {course_code} (minimum grade {min_grade}).",
+            }
+
+        actual_rank = GRADE_RANK.get(actual_grade)
+        if actual_rank is None or actual_rank < required_rank:
+            return {
+                "satisfied": False,
+                "missing": [course_code],
+                "reason": (
+                    f"{course_code} has grade {actual_grade}, "
+                    f"requires at least {min_grade}."
+                ),
+            }
+
+        return {
+            "satisfied": True,
+            "missing": [],
+            "reason": f"{course_code} satisfied ({actual_grade} >= {min_grade}).",
+        }
+
+    if node_type == "MANUAL_APPROVAL":
+        raw_text = node["raw_text"]
+        return {
+            "satisfied": False,
+            "missing": [raw_text],
+            "reason": f"Requires manual approval: {raw_text}",
+        }
+
+    if node_type == "AND":
+        children = node.get("children", [])
+        if not children:
+            return {
+                "satisfied": True,
+                "missing": [],
+                "reason": "No prerequisites required.",
+            }
+        results = [_evaluate_node(child, taken_norm) for child in children]
+        failed = [res for res in results if not res["satisfied"]]
+        if not failed:
+            return {
+                "satisfied": True,
+                "missing": [],
+                "reason": "All prerequisite requirements satisfied.",
+            }
+        missing = _dedupe_preserve_order(
+            [item for res in failed for item in res["missing"]]
+        )
+        reasons = "; ".join(res["reason"] for res in failed)
+        return {
+            "satisfied": False,
+            "missing": missing,
+            "reason": f"Missing required prerequisites: {reasons}",
+        }
+
+    if node_type == "OR":
+        children = node.get("children", [])
+        if not children:
+            return {
+                "satisfied": True,
+                "missing": [],
+                "reason": "No prerequisites required.",
+            }
+        results = [_evaluate_node(child, taken_norm) for child in children]
+        for res in results:
+            if res["satisfied"]:
+                return {
+                    "satisfied": True,
+                    "missing": [],
+                    "reason": f"Satisfied alternative: {res['reason']}",
+                }
+        missing = _dedupe_preserve_order(
+            [item for res in results for item in res["missing"]]
+        )
+        reasons = " OR ".join(res["reason"] for res in results)
+        return {
+            "satisfied": False,
+            "missing": missing,
+            "reason": f"None of the alternative prerequisites were met: {reasons}",
+        }
+
+    raise ValueError(f"Unknown AST node_type: {node_type!r}")
+
+
+def evaluate_ast(node: dict | None, taken: dict[str, str] | None) -> dict:
+    """
+    Evaluates a prerequisite AST against completed courses and grades.
+    Returns {"satisfied": bool, "missing": list[str], "reason": str}.
+    """
+    taken_norm = _normalize_taken(taken)
+    return _evaluate_node(node, taken_norm)
