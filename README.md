@@ -1,16 +1,33 @@
 # Degree-planner-app
 
-A Python backend toolkit for scraping the MacEwan University course catalog, parsing prerequisite strings into a logical AST, evaluating prerequisite satisfaction against completed courses and grades, and ingesting catalog data into Supabase.
+A Python backend toolkit for scraping the MacEwan University course catalog, parsing prerequisite strings into a logical AST, evaluating prerequisite satisfaction against completed/in-progress courses and grades, and ingesting catalog data into Supabase.
 
 ## What Works Now
 
 - **Course Catalog Scraper (`source/scraper.py`)**: Scrapes department course offerings from `calendar.macewan.ca` using `requests` and `BeautifulSoup` and writes `MacEwan_courses.json` (gitignored, generated locally when run as `__main__`).
-- **Prerequisite Parser & Evaluator (`ingest/prereq_parser.py`)**:
-  - `normalize_prereq_str(raw_txt)`: Expands omitted department chains, standardizes slashes, serial `or` lists, implicit `and` commas, and preserves `one of` / `either` grouping.
-  - `parse_prereq_to_ast(raw)`: Deterministically parses raw prerequisite strings into a nested logical AST with `AND`, `OR`, `COURSE_CHECK` (`course_code`, `min_grade`), and `MANUAL_APPROVAL` (`raw_text`) nodes.
-  - `evaluate_ast(node, taken)`: Evaluates an AST against a `{course_code: grade}` mapping using MacEwan grade order (`A+ > A > A- > B+ > B > B- > C+ > C > C- > D+ > D > F`) and returns `satisfied`, `missing`, and a human-readable `reason`.
+- **Prerequisite Parser & 4-Layer Confidence Pipeline (`ingest/prereq_parser.py`, `ingest/prereq_overrides.json`)**:
+  - `normalize_prereq_str(raw_txt)`: Normalizes Unicode dashes, expands omitted department chains, standardizes slashes, serial `or` lists, implicit `and` commas, and preserves `one of` / `either` grouping.
+  - `parse_prereq_to_ast(raw, *, course_code=None, overrides=None, known_courses=None, warnings_out=None)`: Deterministically parses raw prerequisite strings into a nested logical AST using 4 layered stages:
+    1. **Curated Override Map** (`ingest/prereq_overrides.json` `by_course` / `by_raw`) for known ambiguous strings (e.g. `CMPT 272`).
+    2. **Catalog Validation** against `known_courses` (emits `UNKNOWN_COURSE_CODE` warnings without dropping legacy/retired course codes).
+    3. **Safe Heuristic Fallback** for space-separated adjacent course codes (emits `HEURISTIC_ADJACENT_COURSES` warnings).
+    4. **Ambiguity Logging** for unparenthesized mixed `AND`/`OR` strings (`AMBIGUOUS_PRECEDENCE` warnings) and `audit_catalog(catalog, warning_log_path=...)` batch auditing.
+  - **AST Node Types**:
+    - `NONE`: Empty or `"N/A"` prerequisites.
+    - `AND`, `OR`: Logical combinators over child nodes.
+    - `COURSE_CHECK`: Specific course (`course_code`, `min_grade` supporting letter grades and `CR`).
+    - `LEVEL_CHECK`: Level/department filter (`departments`, `min_level`, `max_level`, `count`, `min_grade`, `exclude`).
+    - `CREDIT_CHECK`: Credit threshold (`min_credits`, `departments`, `min_level`, `max_level`, `min_grade`, `exclude`).
+    - `AT_LEAST_N`: N-of-M course list (`count`, `children`).
+    - `MANUAL_APPROVAL`: Non-automatable rules (`raw_text`), such as consent of department, high school prerequisites, or program admission/standing.
+- **Prerequisite Evaluator (`evaluate_ast`)**:
+  - Evaluates any AST against `{course_code: grade}` with MacEwan letter grade order (`A+ > A > A- > B+ > B > B- > C+ > C > C- > D+ > D > F`) and non-letter symbols:
+    - `CR` / `TR`: Satisfies `CR` and letter requirements up to `C-`.
+    - `IP` (In Progress): Controlled via `allow_in_progress=False` (strict) or `True` (conditional planning; prefers completed branches in `OR`/`AT_LEAST_N` and reports used `IP` courses in `in_progress`).
+    - `NC`, `NCR`, `W`, `AU`, `AW`, `IN`: Never satisfy prerequisites.
+  - Supports `course_credits` lookup (default `3.0` credits per course) for `CREDIT_CHECK` evaluation and returns `{"satisfied", "missing", "reason", "in_progress"}`.
 - **Supabase Catalog Ingest (`ingest/ingest_supabase.py`)**: Reads `MacEwan_courses.json` and upserts course records in batches of 500 into the Supabase `courses` table using environment variables from `.env`.
-- **Automated Tests (`testing/`)**: Offline `pytest` unit tests covering prerequisite normalization, AST parsing, AST evaluation, and scraper import safety.
+- **Automated Tests (`testing/`)**: Offline `pytest` unit tests covering normalization, AST parsing, non-letter grades, `LEVEL_CHECK`/`CREDIT_CHECK`/`AT_LEAST_N`, the 4-layer pipeline, and scraper import safety.
 
 ## What Is Not Built Yet
 
@@ -35,7 +52,7 @@ A Python backend toolkit for scraping the MacEwan University course catalog, par
 ## Design Decisions
 
 - **Catalog Storage**: Decided on a relational database (PostgreSQL via Supabase) because degree structures, subjects, major/minor/breadth requirements, and prerequisite relationships are inherently relational.
-- **Prerequisite Representation**: Started with raw prerequisite text in the catalog and built a deterministic AST parser (`AND`, `OR`, `COURSE_CHECK`, `MANUAL_APPROVAL`) so eligibility can be evaluated without LLM calls in the parser path.
+- **Prerequisite Representation**: Deterministic AST (`NONE`, `AND`, `OR`, `COURSE_CHECK`, `LEVEL_CHECK`, `CREDIT_CHECK`, `AT_LEAST_N`, `MANUAL_APPROVAL`) with curated JSON overrides (`ingest/prereq_overrides.json`) and no LLM calls in the parser path.
 - **Scraping Stack**: Uses `requests` and `BeautifulSoup` (`html.parser`) to parse `calendar.macewan.ca` course blocks into `MacEwan_courses.json`.
 
 ## Developer Tips

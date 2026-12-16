@@ -1,25 +1,32 @@
-# Progress — `feature-prereq-ast`
+# Progress — `feature-prereq-ast-v2`
 
-## Preflight & Repo Notes
+## Branch & Context
 
-- `AGENTS.md` was **not** present in the repository root locally or on `origin/main` (`5191d59`). This session followed the `AGENTS.md — Degree Planner App` document attached to the task prompt and did not commit `AGENTS.md` unrequested.
-- Working branch: `feature-prereq-ast` (branched from `main` at `5191d59`).
-- Local git identity configured for this repository only: `David A <ademoyodavid@gmail.com>`.
+- Branched from `feature-prereq-ast` onto `feature-prereq-ast-v2`.
+- Local git identity: `David A <ademoyodavid@gmail.com>`.
+- `AGENTS.md` was committed on `main` (`330241d`).
 
 ## Done
 
-1. Fixed `.vscode/settings.json` from two JSON objects into one valid JSON object.
-2. Added `requirements.txt` (`beautifulsoup4`, `requests`, `python-dotenv`, `supabase`, `pytest`) and `pytest.ini` (`pythonpath = .`, ignoring manual Supabase script `testing/test_query.py`).
-3. Added `if __name__ == "__main__":` guard to `source/scraper.py` without changing scraping behavior, and added `testing/test_scraper_import.py`.
-4. Implemented `parse_prereq_to_ast(raw: str) -> dict` in `ingest/prereq_parser.py` wiring `normalize_prereq_str`, `extract_grade_requirements`, `make_course_node`, and `split_at_top_level` (fixing top-level offset matching for `\b`, word boundaries on 3-digit course codes, quantifier grouping for `one of` / `either`, leading and trailing grade scopes, semicolons, slashes, and editorial `(Note: ...)` stripping).
-5. Implemented `evaluate_ast(node, taken)` in `ingest/prereq_parser.py` returning `{"satisfied": bool, "missing": list[str], "reason": str}` with grade order `A+ > A > A- > B+ > B > B- > C+ > C > C- > D+ > D > F`.
-6. Converted `testing/test_normalizer.py` cases to `@pytest.mark.parametrize` assertions and added AST parse and evaluation unit tests in `testing/test_prereq_parser.py`.
-7. Updated `README.md` to document what currently works, how to run tests, and what is not built yet.
+1. **Empty / `"N/A"` Representation (Q2)**: Switched `parse_prereq_to_ast` empty/`"N/A"` output to `{"node_type": "NONE"}` while keeping `evaluate_ast` compatible with `NONE`, `None`, `{}`, and empty `AND`.
+2. **Non-Letter Grade Support (Q4)**:
+   - Added parsing for `CR` requirements (e.g., `NURS 245`, `BCSC 497`), `"At least a C- in ..."`, `"credit in ..."`, and Unicode en-dash/minus dashes (`C–`).
+   - Implemented `grade_satisfies()` and updated `evaluate_ast(..., allow_in_progress=False, course_credits=None, default_credits=3.0)` returning `{"satisfied", "missing", "reason", "in_progress"}`:
+     - `CR` / `TR` satisfy `CR` and letter requirements up to `C-` (rejecting `C` and higher).
+     - `IP` conditionally satisfies when `allow_in_progress=True`, preferring completed branches in `OR` and `AT_LEAST_N`.
+     - `NC`, `NCR`, `W`, `AU`, `AW`, `IN` never satisfy prerequisites.
+3. **Structured Rule Nodes (Q3)**:
+   - Added `LEVEL_CHECK`, `CREDIT_CHECK`, and `AT_LEAST_N` parsing and evaluation (department filters, level ranges, `not including` exclusions, `course_credits` lookup, and `IP` preference).
+   - Added AST preprocessing wins: `, plus ` normalization, trailing advisory sentence stripping (`strongly recommended`, etc.), and `at least (...)` unwrapping.
+4. **4-Layer Confidence Pipeline (Q5)**:
+   - Added `ingest/prereq_overrides.json` (unignored in `.gitignore`, seeded with `CMPT 272`) and `load_overrides()`.
+   - Added `known_courses` validation (`UNKNOWN_COURSE_CODE` warnings without removing legacy codes), space-separated adjacent-course heuristic (`HEURISTIC_ADJACENT_COURSES` warnings), unparenthesized mixed `AND`/`OR` detection (`AMBIGUOUS_PRECEDENCE` warnings), and `audit_catalog()`.
+5. Updated `README.md` with the new AST node types, grading rules, and 4-layer pipeline.
 
 ## In Progress / Not Built
 
-- Nothing left in progress on `feature-prereq-ast`.
-- Explicitly not built (per scope): no UI, no degree/program model or 120-credit cap tracking, no professor ratings, no multi-term simulation, no scraper behavior changes, and no `.env` or Supabase modifications.
+- Nothing left in progress on `feature-prereq-ast-v2`.
+- Explicitly not built (per scope): no UI, no degree/program model or 120-credit cap tracking, no professor ratings, no multi-term simulation, no scraper changes, and no `.env` or Supabase modifications.
 
 ## Blocked
 
@@ -28,30 +35,24 @@
 ## Test Results
 
 - Command: `python -m pytest -q` (run in `.venv`, Python 3.13.7, pytest 9.2.0)
-- Result: **50 passed** in ~0.23s (1 external `PytestRemovedIn10Warning` from installed `anyio.pytest_plugin`).
-- Read-only smoke check across local `MacEwan_courses.json` (`2,195` total courses, `1,634` non-`N/A` prerequisites):
-  - `1,042` parsed into pure course ASTs (`COURSE_CHECK` + `AND`/`OR`).
-  - `592` included at least one `MANUAL_APPROVAL` node (non-course rules, consent, standing, or level/credit rules).
-  - `0` unhandled exceptions and `0` `__GRADE_` tag leaks in `MANUAL_APPROVAL` nodes.
+- Result: **77 passed** in ~0.25s (1 external `PytestRemovedIn10Warning` from installed `anyio.pytest_plugin`).
+- Read-only `audit_catalog()` comparison across `MacEwan_courses.json` (`2,195` total courses, `1,634` non-`N/A`):
+  - **Before (`feature-prereq-ast`)**: `1,042` pure course ASTs, `592` courses with `MANUAL_APPROVAL` (`783` `MANUAL_APPROVAL` nodes).
+  - **After (`feature-prereq-ast-v2`)**: `1,182` pure structured ASTs (**+140**), `452` courses with `MANUAL_APPROVAL` (**-140**), `611` `MANUAL_APPROVAL` nodes (**-172**), `1` override hit (`CMPT 272`), `0` exceptions, `0` `__GRADE_` leaks.
+  - Warning breakdown: `157` `UNKNOWN_COURSE_CODE` (mostly retired/legacy codes kept in `OR` clauses), `105` `AMBIGUOUS_PRECEDENCE` (candidates to review and promote into `ingest/prereq_overrides.json`), `1` `HEURISTIC_ADJACENT_COURSES` (`ACUP 112`).
 
 ## Known Limitations
 
-- **Ambiguous unparenthesized catalog strings**: Strings such as `CMPT 272` (`"A minimum grade of C- in CMPT 101 or CMPT 103 or CMPT 200 and a minimum grade of C- in MATH 114 and C- in MATH 120 or MATH 125."`) lack parentheses in the calendar text, so the parser applies standard `AND > OR` precedence.
-- **Non-course rules**: Level-based rules (e.g., `"a 300-level CMPT course"`), credit counts (e.g., `"completion of 60 credits"`), N-of-M lists (e.g., `"two of the following..."`), and program admission/standing fall back to `MANUAL_APPROVAL`.
-- **Non-letter grades**: Grades such as `CR`, `IP`, or `W` are treated as unsatisfied for letter-grade `COURSE_CHECK`s.
-- **Non-3-digit course codes**: Codes with suffixes/hyphens or 4 digits (e.g., `131A`, `499A`, `010-1`, high school `CSE 2120`) are not matched as standard 3-digit `COURSE_CHECK` nodes.
-- **Unparsed metadata**: `Restrictions` and `Notes` fields (and corequisites) are not parsed into prerequisite ASTs yet.
-- **`testing/test_query.py`**: Excluded from default `pytest` collection via `pytest.ini` so tests run offline without touching `.env` or Supabase.
+- `105` unparenthesized mixed `AND`/`OR` prerequisite strings in `MacEwan_courses.json` (e.g. `ACCT 430`, `BCSC 308`) still rely on default `AND > OR` precedence until reviewed and promoted into `ingest/prereq_overrides.json`.
+- Remaining `452` courses with `MANUAL_APPROVAL` are primarily consent/permission (`173`), high school / placement (`~147`), program/year standing (`~43`), or complex mixed prose (e.g., `"one of which must have a lab"`, `"relevant to the special topic"`).
+- `Restrictions` and `Notes` fields (and corequisites) are not parsed into ASTs yet.
+- `testing/test_query.py` remains excluded from default `pytest` runs via `pytest.ini`.
 
 ## Questions for David
 
-1. Should `AGENTS.md` be committed to the repository root so future sessions find it directly in the repo?
-2. Is `{"node_type": "AND", "children": []}` the preferred AST representation for empty / `"N/A"` prerequisites, or would you prefer `None` or a dedicated `NONE` node?
-3. Which non-course prerequisite patterns should get structured AST nodes next (`LEVEL_CHECK`, `CREDIT_CHECK`, `AT_LEAST_N`) versus staying `MANUAL_APPROVAL`?
-4. Should `evaluate_ast` support non-letter grades like `CR` (Credit) or `IP` (In Progress)?
-5. How should ambiguous unparenthesized catalog strings like `CMPT 272` be resolved (curated override map vs heuristic)?
+- None blocking; when reviewing `feature-prereq-ast-v2`, you can optionally run `audit_catalog` to export `prereq_audit_warnings.json` (gitignored) and add any high-priority `AMBIGUOUS_PRECEDENCE` courses into `ingest/prereq_overrides.json`.
 
 ## Exact Next Step
 
-1. Review and merge `feature-prereq-ast` into `main` (and commit `AGENTS.md` to `main` if desired).
-2. Create branch `feature-catalog-ast-ingest` to audit `MANUAL_APPROVAL` outputs across `MacEwan_courses.json`, decide on structured nodes or overrides for level-based/ambiguous prerequisites, and store parsed `prereq_ast` JSONB in Supabase via `ingest/ingest_supabase.py`.
+1. Review and merge `feature-prereq-ast-v2` (which includes `feature-prereq-ast`) into `main`.
+2. Next branch: `feature-catalog-ast-ingest` — update `ingest/ingest_supabase.py` to persist `prereq_ast` JSONB (and optionally audit warnings / course credit floats) into Supabase and verify with an explicit ingest test.
