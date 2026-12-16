@@ -1,6 +1,8 @@
 #Output Data to be uploaded
 MacEwan_courses.json
+prereq_audit_warnings.json
 *.json
+!ingest/prereq_overrides.json
 
 #Environment variables
 .env

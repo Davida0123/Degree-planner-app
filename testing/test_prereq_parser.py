@@ -1,6 +1,8 @@
+import json
+
 import pytest
 
-from ingest.prereq_parser import evaluate_ast, parse_prereq_to_ast
+from ingest.prereq_parser import audit_catalog, evaluate_ast, load_overrides, parse_prereq_to_ast
 
 
 def course(code: str, min_grade: str = "D") -> dict:
@@ -718,3 +720,103 @@ def test_quick_normalization_wins():
         course("BIOL 310", "D"),
         course("BIOL 312", "D"),
     )
+
+
+
+def test_layer1_curated_override_map_and_deepcopy():
+    raw_cmpt_272 = (
+        "A minimum grade of C- in CMPT 101 or CMPT 103 or CMPT 200 "
+        "and a minimum grade of C- in MATH 114 and C- in MATH 120 or MATH 125."
+    )
+    warnings = []
+    ast = parse_prereq_to_ast(raw_cmpt_272, course_code="CMPT 272", warnings_out=warnings)
+    assert ast == logic(
+        "AND",
+        logic("OR", course("CMPT 101", "C-"), course("CMPT 103", "C-"), course("CMPT 200", "C-")),
+        course("MATH 114", "C-"),
+        logic("OR", course("MATH 120", "C-"), course("MATH 125", "C-")),
+    )
+    assert warnings == []
+
+    # Mutating returned AST must not mutate cached override
+    ast["children"].append(course("FAKE 999"))
+    ast_again = parse_prereq_to_ast(raw_cmpt_272, course_code="CMPT 272")
+    assert len(ast_again["children"]) == 3
+
+    # Custom override map lookup by normalized raw and by course_code
+    custom_overrides = {
+        "by_raw": {"custom   raw  string": course("STAT 151", "C-")},
+        "by_course": {"TEST 999": course("CMPT 101", "B")},
+    }
+    assert parse_prereq_to_ast("  CUSTOM RAW string ", overrides=custom_overrides) == course(
+        "STAT 151", "C-"
+    )
+    assert parse_prereq_to_ast("Anything", course_code="test 999", overrides=custom_overrides) == course(
+        "CMPT 101", "B"
+    )
+    assert "by_raw" in load_overrides()
+
+
+def test_layer2_catalog_validation_keeps_legacy_code_and_warns():
+    warnings = []
+    ast = parse_prereq_to_ast(
+        "ACCT 222 or ACCT 322",
+        known_courses={"ACCT 222"},
+        warnings_out=warnings,
+    )
+    assert ast == logic("OR", course("ACCT 222"), course("ACCT 322"))
+    assert len(warnings) == 1
+    assert warnings[0]["kind"] == "UNKNOWN_COURSE_CODE"
+    assert warnings[0]["course_code"] == "ACCT 322"
+
+
+def test_layer3_adjacent_course_heuristic_and_warning():
+    warnings_short = []
+    assert parse_prereq_to_ast("CMPT 272 276", warnings_out=warnings_short) == logic(
+        "AND",
+        course("CMPT 272", "D"),
+        course("CMPT 276", "D"),
+    )
+    assert any(w["kind"] == "HEURISTIC_ADJACENT_COURSES" for w in warnings_short)
+
+    warnings_full = []
+    assert parse_prereq_to_ast("ACUP 101 ACUP 104", warnings_out=warnings_full) == logic(
+        "AND",
+        course("ACUP 101", "D"),
+        course("ACUP 104", "D"),
+    )
+    assert any(w["kind"] == "HEURISTIC_ADJACENT_COURSES" for w in warnings_full)
+
+
+def test_layer4_ambiguity_warning_and_audit_catalog(tmp_path):
+    warnings = []
+    parse_prereq_to_ast(
+        "MSYS 200 and minimum grade of C- in ACCT 222 or ACCT 322.",
+        warnings_out=warnings,
+    )
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in warnings)
+
+    sample_catalog = {
+        "CMPT 101": {"Prerequisites": "N/A"},
+        "CMPT 272": {
+            "Prerequisites": (
+                "A minimum grade of C- in CMPT 101 or CMPT 103 or CMPT 200 "
+                "and a minimum grade of C- in MATH 114 and C- in MATH 120 or MATH 125."
+            )
+        },
+        "ACCT 430": {"Prerequisites": "MSYS 200 and minimum grade of C- in ACCT 222 or ACCT 322."},
+        "ACUP 112": {"Prerequisites": "ACUP 101 ACUP 104"},
+        "CMPT 399": {"Prerequisites": "Consent of the department."},
+    }
+    log_path = tmp_path / "warnings.json"
+    report = audit_catalog(sample_catalog, warning_log_path=log_path)
+
+    assert report["total_courses"] == 5
+    assert report["non_na_courses"] == 4
+    assert report["override_hits"] >= 1
+    assert report["warning_counts"]["AMBIGUOUS_PRECEDENCE"] >= 1
+    assert report["warning_counts"]["HEURISTIC_ADJACENT_COURSES"] >= 1
+    assert report["warning_counts"]["UNKNOWN_COURSE_CODE"] >= 1
+    assert log_path.exists()
+    written = json.loads(log_path.read_text(encoding="utf-8"))
+    assert written["warning_counts"] == report["warning_counts"]

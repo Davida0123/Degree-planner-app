@@ -1,3 +1,6 @@
+import copy
+import json
+from pathlib import Path
 import re
 
 COURSE_CODE_RE = re.compile(r"\b([A-Za-z]{3,4})\s+(\d{3})(?![A-Za-z0-9])")
@@ -793,13 +796,172 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
     return make_course_node(expr)
 
 
-def parse_prereq_to_ast(raw: str) -> dict:
+DEFAULT_OVERRIDES_PATH = Path(__file__).with_name("prereq_overrides.json")
+_CACHED_DEFAULT_OVERRIDES: dict | None = None
+
+
+def _normalize_override_raw_key(raw: str) -> str:
+    text = raw.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    return re.sub(r"\s+", " ", text.strip()).lower()
+
+
+def _normalize_overrides_dict(data: dict | None) -> dict:
+    if not data:
+        return {"by_raw": {}, "by_course": {}}
+    by_raw = {
+        _normalize_override_raw_key(str(k)): copy.deepcopy(v)
+        for k, v in data.get("by_raw", {}).items()
+    }
+    by_course = {
+        re.sub(r"\s+", " ", str(k).strip()).upper(): copy.deepcopy(v)
+        for k, v in data.get("by_course", {}).items()
+    }
+    return {"by_raw": by_raw, "by_course": by_course}
+
+
+def load_overrides(path: Path | str | None = None) -> dict:
+    """Loads curated prerequisite AST overrides from JSON."""
+    global _CACHED_DEFAULT_OVERRIDES
+    if path is None:
+        if _CACHED_DEFAULT_OVERRIDES is not None:
+            return _CACHED_DEFAULT_OVERRIDES
+        target = DEFAULT_OVERRIDES_PATH
+        if not target.exists():
+            _CACHED_DEFAULT_OVERRIDES = {"by_raw": {}, "by_course": {}}
+            return _CACHED_DEFAULT_OVERRIDES
+        with target.open("r", encoding="utf-8") as f:
+            _CACHED_DEFAULT_OVERRIDES = _normalize_overrides_dict(json.load(f))
+        return _CACHED_DEFAULT_OVERRIDES
+
+    target = Path(path)
+    if not target.exists():
+        return {"by_raw": {}, "by_course": {}}
+    with target.open("r", encoding="utf-8") as f:
+        return _normalize_overrides_dict(json.load(f))
+
+
+def _lookup_override(
+    raw: str,
+    course_code: str | None,
+    overrides: dict,
+) -> dict | None:
+    if course_code:
+        norm_code = re.sub(r"\s+", " ", course_code.strip()).upper()
+        hit = overrides.get("by_course", {}).get(norm_code)
+        if hit is not None:
+            return copy.deepcopy(hit)
+    norm_raw = _normalize_override_raw_key(raw)
+    hit = overrides.get("by_raw", {}).get(norm_raw)
+    if hit is not None:
+        return copy.deepcopy(hit)
+    return None
+
+
+def _apply_adjacent_course_heuristic(text: str) -> tuple[str, bool]:
     """
-    Parses a raw MacEwan prerequisite string into a nested logical AST.
-    Node types: NONE, AND, OR, COURSE_CHECK, LEVEL_CHECK, CREDIT_CHECK, AT_LEAST_N, MANUAL_APPROVAL.
+    Layer 3 safe fallback: expands space-separated adjacent course codes into 'and'.
+    E.g. 'CMPT 272 276' -> 'CMPT 272 and CMPT 276', 'ACUP 101 ACUP 104' -> 'ACUP 101 and ACUP 104'.
+    """
+    updated = text
+    triggered = False
+
+    same_prefix_re = re.compile(
+        r"\b([A-Za-z]{3,4})\s+(\d{3})((?:\s+\d{3})+)(?![A-Za-z0-9])"
+    )
+
+    def _expand_same_prefix(match: re.Match) -> str:
+        nonlocal triggered
+        triggered = True
+        dept = match.group(1).upper()
+        nums = [match.group(2)] + match.group(3).split()
+        return " and ".join(f"{dept} {n}" for n in nums)
+
+    updated = same_prefix_re.sub(_expand_same_prefix, updated)
+
+    adjacent_full_re = re.compile(
+        r"\b([A-Za-z]{3,4}\s+\d{3})(?![A-Za-z0-9])"
+        r"(?=(?:\s+[A-Za-z]{3,4}\s+\d{3}(?![A-Za-z0-9])))"
+    )
+    new_updated = adjacent_full_re.sub(
+        lambda m: re.sub(r"\s+", " ", m.group(1)).upper() + " and",
+        updated,
+    )
+    if new_updated != updated:
+        triggered = True
+        updated = new_updated
+
+    return updated, triggered
+
+
+def _collect_course_checks(node: dict) -> list[str]:
+    if node.get("node_type") == "COURSE_CHECK":
+        return [node["course_code"]]
+    codes: list[str] = []
+    for child in node.get("children", []):
+        codes.extend(_collect_course_checks(child))
+    return codes
+
+
+def _count_manual_nodes(node: dict) -> int:
+    if node.get("node_type") == "MANUAL_APPROVAL":
+        return 1
+    return sum(_count_manual_nodes(child) for child in node.get("children", []))
+
+
+def _validate_known_courses(
+    ast: dict,
+    known_courses: set[str] | frozenset[str] | list[str],
+    referencing_course: str | None,
+    raw: str,
+    warnings_out: list[dict],
+) -> None:
+    known_set = {re.sub(r"\s+", " ", str(c).strip()).upper() for c in known_courses}
+    for cc in _dedupe_preserve_order(_collect_course_checks(ast)):
+        norm_cc = re.sub(r"\s+", " ", cc.strip()).upper()
+        if norm_cc not in known_set:
+            warnings_out.append(
+                {
+                    "kind": "UNKNOWN_COURSE_CODE",
+                    "course_code": norm_cc,
+                    "referenced_by": referencing_course,
+                    "raw": raw,
+                    "detail": f"Referenced course {norm_cc} was not found in known catalog.",
+                }
+            )
+
+
+def parse_prereq_to_ast(
+    raw: str,
+    *,
+    course_code: str | None = None,
+    overrides: dict | None = None,
+    known_courses: set[str] | frozenset[str] | list[str] | None = None,
+    warnings_out: list[dict] | None = None,
+) -> dict:
+    """
+    Parses a raw MacEwan prerequisite string into a nested logical AST using a 4-layer pipeline:
+    1. Curated override map lookup
+    2. Catalog course code validation (when `known_courses` is provided)
+    3. Safe adjacent-course heuristic fallback
+    4. Ambiguity & heuristic warning logging (when `warnings_out` is provided)
     """
     if raw is None or not isinstance(raw, str):
         return {"node_type": "NONE"}
+
+    eff_overrides = (
+        _normalize_overrides_dict(overrides)
+        if overrides is not None
+        else load_overrides()
+    )
+
+    # Layer 1: Curated override map first
+    override_hit = _lookup_override(raw, course_code, eff_overrides)
+    if override_hit is not None:
+        if known_courses is not None and warnings_out is not None:
+            _validate_known_courses(
+                override_hit, known_courses, course_code, raw, warnings_out
+            )
+        return override_hit
 
     normalized = normalize_prereq_str(raw)
     if normalized == "N/A":
@@ -812,10 +974,121 @@ def parse_prereq_to_ast(raw: str) -> dict:
     else:
         cleaned = normalized
 
+    # Layer 3: Safe adjacent-course heuristic
+    cleaned, heuristic_triggered = _apply_adjacent_course_heuristic(cleaned)
+    if heuristic_triggered and warnings_out is not None:
+        warnings_out.append(
+            {
+                "kind": "HEURISTIC_ADJACENT_COURSES",
+                "course_code": course_code,
+                "raw": raw,
+                "detail": "Inferred implicit AND between space-separated course codes.",
+            }
+        )
+
     cleaned = _preprocess_for_ast(cleaned)
+
+    # Layer 4: Log unparenthesized mixed AND/OR ambiguity
+    if (
+        warnings_out is not None
+        and "(" not in raw
+        and ";" not in raw
+        and not QUANTIFIER_RE.search(raw)
+        and re.search(r"\band\b", cleaned, re.IGNORECASE)
+        and re.search(r"\bor\b", cleaned, re.IGNORECASE)
+    ):
+        warnings_out.append(
+            {
+                "kind": "AMBIGUOUS_PRECEDENCE",
+                "course_code": course_code,
+                "raw": raw,
+                "detail": "Unparenthesized mixed AND/OR without explicit grouping.",
+            }
+        )
+
     # Tag trailing inline grades before splitting on 'or' so "B or better" stays intact.
     cleaned = _tag_trailing_grades(cleaned)
-    return _parse_expr(cleaned, inherited_grade="D")
+    ast = _parse_expr(cleaned, inherited_grade="D")
+
+    # Layer 2: Validate extracted course codes against known catalog (without removing legacy codes)
+    if known_courses is not None and warnings_out is not None:
+        _validate_known_courses(ast, known_courses, course_code, raw, warnings_out)
+
+    return ast
+
+
+def audit_catalog(
+    catalog: dict,
+    *,
+    overrides: dict | None = None,
+    warning_log_path: Path | str | None = None,
+) -> dict:
+    """
+    Parses every course prerequisite in a catalog dict, validates course codes,
+    collects ambiguity/heuristic/unknown-code warnings, and optionally writes a JSON log.
+    """
+    eff_overrides = (
+        _normalize_overrides_dict(overrides)
+        if overrides is not None
+        else load_overrides()
+    )
+    known_courses = set(catalog.keys())
+
+    total_courses = len(catalog)
+    non_na_courses = 0
+    pure_structured_asts = 0
+    courses_with_manual_approval = 0
+    manual_approval_nodes = 0
+    override_hits = 0
+    all_warnings: list[dict] = []
+    warning_counts: dict[str, int] = {}
+
+    for code, info in sorted(catalog.items()):
+        raw = info.get("Prerequisites", "N/A") if isinstance(info, dict) else "N/A"
+        if raw and isinstance(raw, str) and raw.strip().lower() != "n/a":
+            non_na_courses += 1
+            if _lookup_override(raw, code, eff_overrides) is not None:
+                override_hits += 1
+
+        course_warnings: list[dict] = []
+        ast = parse_prereq_to_ast(
+            raw,
+            course_code=code,
+            overrides=eff_overrides,
+            known_courses=known_courses,
+            warnings_out=course_warnings,
+        )
+        for w in course_warnings:
+            kind = w["kind"]
+            warning_counts[kind] = warning_counts.get(kind, 0) + 1
+            all_warnings.append(w)
+
+        if raw and isinstance(raw, str) and raw.strip().lower() != "n/a":
+            manual_cnt = _count_manual_nodes(ast)
+            if manual_cnt > 0:
+                courses_with_manual_approval += 1
+                manual_approval_nodes += manual_cnt
+            else:
+                pure_structured_asts += 1
+
+    report = {
+        "total_courses": total_courses,
+        "non_na_courses": non_na_courses,
+        "pure_structured_asts": pure_structured_asts,
+        "courses_with_manual_approval": courses_with_manual_approval,
+        "manual_approval_nodes": manual_approval_nodes,
+        "override_hits": override_hits,
+        "warning_counts": warning_counts,
+        "warnings": all_warnings,
+    }
+
+    if warning_log_path is not None:
+        target = Path(warning_log_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("w", encoding="utf-8") as f:
+            json.dump(report, f, indent=2, ensure_ascii=False)
+
+    return report
 
 
 

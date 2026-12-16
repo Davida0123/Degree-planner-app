@@ -1,0 +1,26 @@
+{
+    "by_raw": {
+        "a minimum grade of c- in cmpt 101 or cmpt 103 or cmpt 200 and a minimum grade of c- in math 114 and c- in math 120 or math 125.": {
+            "node_type": "AND",
+            "children": [
+                {
+                    "node_type": "OR",
+                    "children": [
+                        {"node_type": "COURSE_CHECK", "course_code": "CMPT 101", "min_grade": "C-"},
+                        {"node_type": "COURSE_CHECK", "course_code": "CMPT 103", "min_grade": "C-"},
+                        {"node_type": "COURSE_CHECK", "course_code": "CMPT 200", "min_grade": "C-"}
+                    ]
+                },
+                {"node_type": "COURSE_CHECK", "course_code": "MATH 114", "min_grade": "C-"},
+                {
+                    "node_type": "OR",
+                    "children": [
+                        {"node_type": "COURSE_CHECK", "course_code": "MATH 120", "min_grade": "C-"},
+                        {"node_type": "COURSE_CHECK", "course_code": "MATH 125", "min_grade": "C-"}
+                    ]
+                }
+            ]
+        }
+    },
+    "by_course": {}
+}
