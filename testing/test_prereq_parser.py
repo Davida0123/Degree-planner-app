@@ -349,3 +349,77 @@ def test_evaluate_empty_na_and_edge_cases():
     res_w = evaluate_ast(course("CMPT 200", "D"), {"CMPT 200": "W"})
     assert res_w["satisfied"] is False
     assert res_w["missing"] == ["CMPT 200"]
+
+
+
+def test_parse_cr_and_unicode_dash_and_at_least_grades():
+    assert parse_prereq_to_ast("Minimum grade of CR in NURS 145.") == course("NURS 145", "CR")
+    assert parse_prereq_to_ast("Minimum of C- in BCSC 313 or CR in BCSC 397.") == logic(
+        "OR",
+        course("BCSC 313", "C-"),
+        course("BCSC 397", "CR"),
+    )
+    assert parse_prereq_to_ast("A minimum grade of C\u2013 in CHEM 211") == course("CHEM 211", "C-")
+    assert parse_prereq_to_ast("At least a C- in BCSC 102") == course("BCSC 102", "C-")
+    assert parse_prereq_to_ast("credit in DESN 290") == course("DESN 290", "CR")
+
+
+@pytest.mark.parametrize("taken_grade,expected", [
+    ("CR", True),
+    ("TR", True),
+    ("D", True),
+    ("C-", True),
+    ("A+", True),
+    ("F", False),
+    ("NC", False),
+    ("NCR", False),
+    ("W", False),
+    ("AU", False),
+    ("AW", False),
+    ("IN", False),
+])
+def test_evaluate_min_grade_cr(taken_grade, expected):
+    node = course("NURS 145", "CR")
+    res = evaluate_ast(node, {"NURS 145": taken_grade})
+    assert res["satisfied"] is expected
+    assert res["in_progress"] == []
+
+
+@pytest.mark.parametrize("taken_grade", ["CR", "TR"])
+def test_evaluate_cr_and_tr_against_letter_thresholds(taken_grade):
+    for passing_req in ["D", "D+", "C-"]:
+        res = evaluate_ast(course("CMPT 200", passing_req), {"CMPT 200": taken_grade})
+        assert res["satisfied"] is True
+        assert res["missing"] == []
+    for higher_req in ["C", "B", "A"]:
+        res = evaluate_ast(course("CMPT 200", higher_req), {"CMPT 200": taken_grade})
+        assert res["satisfied"] is False
+        assert res["missing"] == ["CMPT 200"]
+
+
+def test_evaluate_in_progress_ip_handling():
+    ast_and = parse_prereq_to_ast("Minimum grade of C- in CMPT 291 and CMPT 305.")
+
+    strict_res = evaluate_ast(ast_and, {"CMPT 291": "C-", "CMPT 305": "IP"})
+    assert strict_res["satisfied"] is False
+    assert strict_res["missing"] == ["CMPT 305"]
+    assert strict_res["in_progress"] == ["CMPT 305"]
+
+    lenient_res = evaluate_ast(
+        ast_and,
+        {"CMPT 291": "C-", "CMPT 305": "IP"},
+        allow_in_progress=True,
+    )
+    assert lenient_res["satisfied"] is True
+    assert lenient_res["missing"] == []
+    assert lenient_res["in_progress"] == ["CMPT 305"]
+
+    # OR prefers a fully completed branch over an IP branch
+    ast_or = parse_prereq_to_ast("CMPT 101 or ENCP 100")
+    or_res = evaluate_ast(
+        ast_or,
+        {"CMPT 101": "IP", "ENCP 100": "B"},
+        allow_in_progress=True,
+    )
+    assert or_res["satisfied"] is True
+    assert or_res["in_progress"] == []

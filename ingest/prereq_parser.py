@@ -1,25 +1,30 @@
 import re
 
 COURSE_CODE_RE = re.compile(r"\b([A-Za-z]{3,4})\s+(\d{3})(?![A-Za-z0-9])")
-GRADE_TAG_RE = re.compile(r"__GRADE_([A-D][+-]?)__")
+GRADE_TOKEN_PATTERN = r"(?:CR|[A-D][+-]?)"
+GRADE_TAG_RE = re.compile(r"__GRADE_(CR|[A-D][+-]?)__")
 
-# Case-insensitive keywords, case-sensitive grade letter [A-D][+-]? so lowercase "a" is never a grade.
+# Case-insensitive keywords, case-sensitive grade letter [A-D][+-]? or CR so lowercase "a" is never a grade.
 LEADING_GRADE_FULL_RE = re.compile(
     r"^(?:[Aa]\s+)?"
     r"(?:[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]"
     r"|[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]\s+[Aa][Tt]\s+[Ll][Ee][Aa][Ss][Tt]"
+    r"|[Aa][Tt]\s+[Ll][Ee][Aa][Ss][Tt](?:\s+[Aa])?"
     r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Oo][Ff]"
     r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm])\s+"
-    r"([A-D][+-]?)\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
+    r"(CR|[A-D][+-]?)\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
 )
 LEADING_GRADE_SHORT_RE = re.compile(
-    r"^(?:[Aa]\s+)?([A-D][+-]?)\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
+    r"^(?:[Aa]\s+)?(CR|[A-D][+-]?)\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
+)
+LEADING_CREDIT_IN_RE = re.compile(
+    r"^(?:[Aa]\s+)?[Cc][Rr][Ee][Dd][Ii][Tt]\s+[Ii][Nn]\s+"
 )
 TRAILING_GRADE_RE = re.compile(
     r"\b([A-Za-z]{3,4}\s+\d{3})\b\s+"
     r"(?:[Ww][Ii][Tt][Hh]\s+(?:[Aa]\s+)?(?:[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+)?[Gg][Rr][Aa][Dd][Ee]\s+[Oo][Ff]\s+"
     r"|[Ww][Ii][Tt][Hh]\s+(?:[Aa]\s+)?)"
-    r"([A-D][+-]?)"
+    r"(CR|[A-D][+-]?)"
     r"(?:\s+[Oo][Rr]\s+(?:[Bb][Ee][Tt][Tt][Ee][Rr]|[Hh][Ii][Gg][Hh][Ee][Rr]))?"
     r"(?=\s|$|[),;.])"
 )
@@ -54,6 +59,10 @@ def _strip_leading_grade_scope(text: str) -> tuple[str | None, str]:
     short_match = LEADING_GRADE_SHORT_RE.match(text)
     if short_match:
         return short_match.group(1).upper(), text[short_match.end():].strip()
+
+    credit_match = LEADING_CREDIT_IN_RE.match(text)
+    if credit_match:
+        return "CR", text[credit_match.end():].strip()
 
     return None, text
 
@@ -145,7 +154,8 @@ def normalize_prereq_str(raw_txt: str) -> str:
     if raw_txt is None:
         return "N/A"
 
-    text = re.sub(r"\s+", " ", raw_txt).strip()
+    text = raw_txt.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    text = re.sub(r"\s+", " ", text).strip()
     if not text or text.lower() == "n/a":
         return "N/A"
 
@@ -245,7 +255,7 @@ def make_course_node(token: str) -> dict:
     """
     stripped = token.strip()
     candidate = stripped[:-1].strip() if stripped.endswith(".") else stripped
-    match = re.fullmatch(r"([A-Za-z]{3,4}\s+\d{3})__GRADE_([A-D][+-]?)__", candidate)
+    match = re.fullmatch(r"([A-Za-z]{3,4}\s+\d{3})__GRADE_(CR|[A-D][+-]?)__", candidate)
     if match:
         return {
             "node_type": "COURSE_CHECK",
@@ -429,6 +439,51 @@ GRADE_ORDER = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "F"
 GRADE_RANK = {
     grade: rank for rank, grade in enumerate(reversed(GRADE_ORDER), start=1)
 }
+FAILING_NON_LETTER_GRADES = {"NC", "NCR", "W", "AU", "AW", "IN"}
+IN_PROGRESS_GRADES = {"IP"}
+
+
+def grade_satisfies(
+    actual_grade: str,
+    min_grade: str,
+    allow_in_progress: bool = False,
+) -> tuple[bool, bool, str]:
+    """
+    Checks whether `actual_grade` satisfies `min_grade`.
+    Returns (satisfied, used_in_progress, detail).
+    """
+    actual = str(actual_grade).strip().upper()
+    req = str(min_grade).strip().upper()
+
+    if req != "CR" and req not in GRADE_RANK:
+        raise ValueError(f"Unknown minimum grade: {req!r}")
+
+    if actual in FAILING_NON_LETTER_GRADES:
+        return False, False, f"grade {actual} does not earn prerequisite credit"
+
+    if actual in IN_PROGRESS_GRADES:
+        if allow_in_progress:
+            return True, True, "currently in progress (IP; conditional)"
+        return False, True, f"currently in progress (IP; requires {req})"
+
+    if req == "CR":
+        if actual in {"CR", "TR"}:
+            return True, False, f"{actual} satisfies CR"
+        actual_rank = GRADE_RANK.get(actual)
+        if actual_rank is not None and actual_rank >= GRADE_RANK["D"]:
+            return True, False, f"{actual} >= D satisfies CR"
+        return False, False, f"grade {actual} does not satisfy CR"
+
+    required_rank = GRADE_RANK[req]
+    if actual in {"CR", "TR"}:
+        if required_rank <= GRADE_RANK["C-"]:
+            return True, False, f"{actual} satisfies {req}"
+        return False, False, f"{actual} cannot verify minimum grade {req} (> C-)"
+
+    actual_rank = GRADE_RANK.get(actual)
+    if actual_rank is not None and actual_rank >= required_rank:
+        return True, False, f"{actual} >= {req}"
+    return False, False, f"grade {actual}, requires at least {req}"
 
 
 def _normalize_taken(taken: dict[str, str] | None) -> dict[str, str]:
@@ -446,7 +501,13 @@ def _dedupe_preserve_order(items: list[str]) -> list[str]:
     return list(dict.fromkeys(items))
 
 
-def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
+def _evaluate_node(
+    node: dict | None,
+    taken_norm: dict[str, str],
+    allow_in_progress: bool = False,
+    course_credits: dict[str, float] | None = None,
+    default_credits: float = 3.0,
+) -> dict:
     if not node or node.get("node_type") == "NONE":
         return {
             "satisfied": True,
@@ -460,8 +521,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
     if node_type == "COURSE_CHECK":
         course_code = re.sub(r"\s+", " ", node["course_code"].strip()).upper()
         min_grade = node.get("min_grade", "D").strip().upper()
-        required_rank = GRADE_RANK.get(min_grade)
-        if required_rank is None:
+        if min_grade != "CR" and min_grade not in GRADE_RANK:
             raise ValueError(f"Unknown minimum grade: {min_grade!r}")
 
         actual_grade = taken_norm.get(course_code)
@@ -473,23 +533,23 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
                 "in_progress": [],
             }
 
-        actual_rank = GRADE_RANK.get(actual_grade)
-        if actual_rank is None or actual_rank < required_rank:
+        ok, used_ip, detail = grade_satisfies(
+            actual_grade, min_grade, allow_in_progress=allow_in_progress
+        )
+        ip_list = [course_code] if used_ip else []
+        if not ok:
             return {
                 "satisfied": False,
                 "missing": [course_code],
-                "reason": (
-                    f"{course_code} has grade {actual_grade}, "
-                    f"requires at least {min_grade}."
-                ),
-                "in_progress": [],
+                "reason": f"{course_code} ({detail}).",
+                "in_progress": ip_list,
             }
 
         return {
             "satisfied": True,
             "missing": [],
-            "reason": f"{course_code} satisfied ({actual_grade} >= {min_grade}).",
-            "in_progress": [],
+            "reason": f"{course_code} satisfied ({detail}).",
+            "in_progress": ip_list,
         }
 
     if node_type == "MANUAL_APPROVAL":
@@ -510,14 +570,31 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
                 "reason": "No prerequisites required.",
                 "in_progress": [],
             }
-        results = [_evaluate_node(child, taken_norm) for child in children]
+        results = [
+            _evaluate_node(
+                child,
+                taken_norm,
+                allow_in_progress=allow_in_progress,
+                course_credits=course_credits,
+                default_credits=default_credits,
+            )
+            for child in children
+        ]
+        in_progress = _dedupe_preserve_order(
+            [item for res in results for item in res.get("in_progress", [])]
+        )
         failed = [res for res in results if not res["satisfied"]]
         if not failed:
+            reason = (
+                "All prerequisite requirements conditionally satisfied (with in-progress courses)."
+                if in_progress
+                else "All prerequisite requirements satisfied."
+            )
             return {
                 "satisfied": True,
                 "missing": [],
-                "reason": "All prerequisite requirements satisfied.",
-                "in_progress": [],
+                "reason": reason,
+                "in_progress": in_progress,
             }
         missing = _dedupe_preserve_order(
             [item for res in failed for item in res["missing"]]
@@ -527,7 +604,7 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
             "satisfied": False,
             "missing": missing,
             "reason": f"Missing required prerequisites: {reasons}",
-            "in_progress": [],
+            "in_progress": in_progress,
         }
 
     if node_type == "OR":
@@ -539,33 +616,75 @@ def _evaluate_node(node: dict | None, taken_norm: dict[str, str]) -> dict:
                 "reason": "No prerequisites required.",
                 "in_progress": [],
             }
-        results = [_evaluate_node(child, taken_norm) for child in children]
+        results = [
+            _evaluate_node(
+                child,
+                taken_norm,
+                allow_in_progress=allow_in_progress,
+                course_credits=course_credits,
+                default_credits=default_credits,
+            )
+            for child in children
+        ]
+        # Prefer a completed satisfied branch over an in-progress branch.
         for res in results:
-            if res["satisfied"]:
+            if res["satisfied"] and not res.get("in_progress"):
                 return {
                     "satisfied": True,
                     "missing": [],
                     "reason": f"Satisfied alternative: {res['reason']}",
                     "in_progress": [],
                 }
+        for res in results:
+            if res["satisfied"]:
+                return {
+                    "satisfied": True,
+                    "missing": [],
+                    "reason": f"Satisfied alternative: {res['reason']}",
+                    "in_progress": res.get("in_progress", []),
+                }
         missing = _dedupe_preserve_order(
             [item for res in results for item in res["missing"]]
+        )
+        in_progress = _dedupe_preserve_order(
+            [item for res in results for item in res.get("in_progress", [])]
         )
         reasons = " OR ".join(res["reason"] for res in results)
         return {
             "satisfied": False,
             "missing": missing,
             "reason": f"None of the alternative prerequisites were met: {reasons}",
-            "in_progress": [],
+            "in_progress": in_progress,
         }
 
     raise ValueError(f"Unknown AST node_type: {node_type!r}")
 
 
-def evaluate_ast(node: dict | None, taken: dict[str, str] | None) -> dict:
+def evaluate_ast(
+    node: dict | None,
+    taken: dict[str, str] | None,
+    *,
+    allow_in_progress: bool = False,
+    course_credits: dict[str, float] | None = None,
+    default_credits: float = 3.0,
+) -> dict:
     """
-    Evaluates a prerequisite AST against completed courses and grades.
-    Returns {"satisfied": bool, "missing": list[str], "reason": str}.
+    Evaluates a prerequisite AST against completed/in-progress courses and grades.
+    Returns {"satisfied": bool, "missing": list[str], "reason": str, "in_progress": list[str]}.
     """
     taken_norm = _normalize_taken(taken)
-    return _evaluate_node(node, taken_norm)
+    credits_norm = (
+        {
+            re.sub(r"\s+", " ", str(k).strip()).upper(): float(v)
+            for k, v in course_credits.items()
+        }
+        if course_credits
+        else None
+    )
+    return _evaluate_node(
+        node,
+        taken_norm,
+        allow_in_progress=allow_in_progress,
+        course_credits=credits_norm,
+        default_credits=default_credits,
+    )
