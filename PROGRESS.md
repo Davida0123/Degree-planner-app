@@ -5,12 +5,13 @@
 - Branched from `feature-prereq-ast` onto `feature-prereq-ast-v2`.
 - Local git identity: `David A <ademoyodavid@gmail.com>`.
 - `AGENTS.md` was committed on `main` (`330241d`) after this branch's base `5191d59`; normal merge/rebase preserves `AGENTS.md` when David later merges.
-- Five review fix rounds applied on top of `5087a38`:
+- Six review fix rounds applied on top of `5087a38`:
   - **Round 0** (`4546cf3`, `d390bc8`, `f02bf02`, `83efbf5`, `47c98d4`, `cf80f6e`) addressed the review at `5087a38`.
   - **Round 1** (`03a42dd`, `0a7b92b`, `a70520e`) addressed the review at `cf80f6e`.
   - **Round 2** (`ae37d02`, `486669c`, `764897e`, `297bfab`) addressed the review at `a70520e`.
   - **Round 3** (`43ee13e`, `fba3d37`, `c0d566c`, `4cb2afa`) addressed the named reproductions from review r2 (`297bfab`), though adjacent-path leaks remained in all 4 must-fix invariants and the soft-hyphen override test was tautological.
-  - **Round 4** (`a5779f3`, `8349456`, `4e459bc`, plus this docs commit) addresses all 4 must-fix fail-closed invariants, all 6 should-fix items, and the overstated claims flagged in the `4cb2afa` review.
+  - **Round 4** (`a5779f3`, `8349456`, `4e459bc`, `ea3467b`) closed the `4cb2afa` named reproductions, though fresh review at `ea3467b` found 5 remaining must-fix leaks (`_parse_at_least_n` inner parsing, `plus` word-sign grades, Case B `OR`+`AND`/`;` exclusions, multi-department `and` exclusions, and multi-`AND`/synthetic-slash grade propagation) plus 4 should-fix items.
+  - **Round 5** (`8a20a47`, `32ae2ed`, plus this docs commit) addresses the 5 must-fix invariants and should-fix items #1–#3 from the `ea3467b` review (in tested shapes) and documents should-fix #4 (`requirements.txt` pinning) without changing dependencies on this branch.
 
 ## Done
 
@@ -37,14 +38,17 @@
    - **Leading grade variants, soft-hyphen override keys, semicolon quantifiers, and ambiguity edge gaps (`c0d566c`, hardened in Round 4 `4e459bc`)**: Added `greater` (not `equivalent`) to `TOP_LEVEL_OR_RE` and grade regexes; made `of` optional in `minimum grade(s) [of]`; expanded `_UNPARSED_GRADE_CORE`; reused `_normalize_dashes()` in `_normalize_override_raw_key()` (tautological test replaced with sentinel AST in `4e459bc`); added `_has_upcoming_semi_or()` (relaxed for prose middle branches in `4e459bc`); routed trailing bare `;` after `; or` to `AND` with `AMBIGUOUS_PRECEDENCE`; and flagged mixed `and`/`or` inside `_parse_at_least_n()` (extended to `;` in `a5779f3`).
 7. **Round 4 Fixes** (`a5779f3`, `8349456`, `4e459bc`):
    - **`AT_LEAST_N` semicolon-OR, post-`or` comma, and comma-`and` leaks (`a5779f3`)**: Added `_semi_tail_has_parseable_or()` and `_comma_tail_continues_list()`; updated `_is_declined_at_least_n()` and `_group_at_least_n_with_protection()` to decline `; ITEM; or ITEM` and parseable `; or ...` tails (preserving `PSYC 475` and `MARK 440`), post-`or` comma option continuations (preserving `BIOL 421`), and ambiguous comma-only `AT_LEAST_N` lists followed by `, and COURSE` even when `len(items) > count`; also flagged top-level `;` inside `_parse_at_least_n()` as `AMBIGUOUS_PRECEDENCE`.
-   - **Non-final multi-branch exclusions and paren/same-dept/`, or` exclusions (`8349456`)**: Added `_is_same_dept_course_start()` and updated `_protect_exclusions()` so any valid pre-parenthesized exclusion group (not just `or`/`/`) stops before `, COURSE`, same-dept `and DEPT NUM` before `seen_list_conj` stays excluded, and `, or` after `seen_list_conj` breaks on standalone/cross-dept branches; refactored `_parse_branches_with_trailing_exclusion()` to iterate every branch `k > 0` (including wrapped declined `AT_LEAST_N` exclusions and Case B `OR`+`AND` branches), check contradictions only against prefix `0..k`, and fail closed on any pure non-wildcard branch (`_count_manual_nodes == 0`) including `AT_LEAST_N`.
-   - **Leading-grade scope downgrades, non-tautological override test, and semicolon prose (`4e459bc`)**: Allowed optional `of` in `grade(s) [of]` and optional `a` in `minimum of [a]`; expanded `_UNPARSED_GRADE_CORE` with spaced signs (`C -`), parenthesized qualifiers (`(70%)`, `(B-)`, `(or equivalent)`), and `or equivalent grade`; added `_find_clause_start()`, `_paren_depth_at()`, `_first_top_level_clause()`, and `_has_unparsed_leading_grade_clause()` so mid-clause valid grade suffixes inside unrecognized intros no longer skip wrapping (without extra parens around a whole-string sentence); added `_propagated_branch_grade()` / `running_grade` across sibling `OR`/`AND`/`;` branches without leaking past explicit parens; replaced the tautological soft-hyphen override test with a distinct `B+` sentinel + `override_hits == 1` check; and relaxed `_has_upcoming_semi_or()` via `prefix_has_rule or any(...)` so prose middle branches inside semicolon `One of` lists parse cleanly.
-8. Updated `README.md` to match the verified implementation.
+   - **Non-final multi-branch exclusions and paren/same-dept/`, or` exclusions (`8349456`)**: Added `_is_same_dept_course_start()` and updated `_protect_exclusions()` so any valid pre-parenthesized exclusion group (not just `or`/`/`) stops before `, COURSE`, same-dept `and DEPT NUM` before `seen_list_conj` stays excluded (multi-dept and any-dept `and` exclusions were subsequently fixed in Round 5 `32ae2ed`), and `, or` after `seen_list_conj` breaks on standalone/cross-dept branches; refactored `_parse_branches_with_trailing_exclusion()` to iterate every branch `k > 0` (including wrapped declined `AT_LEAST_N` exclusions), check contradictions only against prefix `0..k`, and fail closed on pure non-wildcard branches (`_count_manual_nodes == 0`) including `AT_LEAST_N` on direct branches (Case B `; and` / `and_subs[1:-1]` / empty `earlier_wildcards` non-wildcard and declined `AT_LEAST_N` / `sub0_body` leading grade and inner `AT_LEAST_N` exclusions were subsequently fixed in Round 5 `8a20a47` and `32ae2ed`).
+   - **Leading-grade scope downgrades, non-tautological override test, and semicolon prose (`4e459bc`)**: Allowed optional `of` in `grade(s) [of]` and optional `a` in `minimum of [a]`; expanded `_UNPARSED_GRADE_CORE` with spaced signs (`C -`), parenthesized qualifiers (`(70%)`, `(B-)`, `(or equivalent)`), and `or equivalent grade`; added `_find_clause_start()`, `_paren_depth_at()`, `_first_top_level_clause()`, and `_has_unparsed_leading_grade_clause()` so mid-clause valid grade suffixes inside unrecognized intros no longer skip wrapping (without extra parens around a whole-string sentence); added `_propagated_branch_grade()` / `running_grade` across sibling `OR`/`AND`/`;` branches without leaking past explicit parens (multi-`AND` branches, synthetic slash parens, Case B `rest_and_nodes`, `_parse_at_least_n` inner grades, and `plus` word-sign variants were subsequently fixed in Round 5 `8a20a47` and `32ae2ed`); replaced the tautological soft-hyphen override test with a distinct `B+` sentinel + `override_hits == 1` check; and relaxed `_has_upcoming_semi_or()` via `prefix_has_rule or any(...)` so prose middle branches inside semicolon `One of` lists parse cleanly.
+8. **Round 5 Fixes** (`8a20a47`, `32ae2ed`):
+   - **`_parse_at_least_n` inner parsing, `plus` word-sign grades, `GPA` phrases, and N-of-M phrasing (`8a20a47`)**: Extracted `_parse_branch_list()` and `_next_running_grade()` from `_parse_branches_with_trailing_exclusion()` and routed `_parse_at_least_n()` through it after checking `_has_unparsed_leading_grade_clause(inner)` and flagging top-level `;` (via `split_at_top_level(inner, r";") > 1`) as `AMBIGUOUS_PRECEDENCE`; added `allow_cr_downgrade` so an outer `C-` scope does not downgrade subsequent `AT_LEAST_N` items to `CR` (preserving `BCSC 426`). Scoped the `plus` -> `and` rewrite in `_preprocess_for_ast()` so `[A-F] plus` grade phrases are preserved and fail closed instead of splitting on synthetic `and`. Added `gpa`/`cgpa`/`average`/`score` (explicitly excluding `mark`, which is a MacEwan department code) and `_GPA_GRADE` to `_UNPARSED_GRADE_CORE`. Added missing word counts (`eleven`, `thirteen`, `fourteen`, `sixteen`, `seventeen`, `nineteen`) to `WORD_TO_INT`, broadened `AT_LEAST_N_COUNT_PATTERN` to match those word counts, and extended `AT_LEAST_N_PREFIX_RE` from `of` to `(?:of|courses?\s+from|from)`.
+   - **Case B `OR`+`AND`/`;` exclusions, multi-department `and` exclusions, multi-`AND`/synthetic-slash grade propagation, and level-chain expansion (`32ae2ed`)**: Updated `_split_trailing_exclusions()` to strip trailing `[.;]`, added `_extract_branch_trailing_exclusion()` and `_split_and_subclauses()`, and updated `_parse_branch_list()` so Case B loops across all `and_subs` (catching `and_subs[1:-1]`, trailing `;` after `; or`, non-wildcard and declined-`AT_LEAST_N` branches when `earlier_wildcards` is empty, and `sub0_body` leading grade propagation onto `and_subs[1:]`). Added `_extract_exclusion_target_depts()` and `_is_excluded_dept_course_start()` in `_protect_exclusions()` so multi-department and any-department wildcard exclusions keep excluded `and DEPT NUM` courses inside the exclusion (stopping before a third non-target or post-`seen_list_conj` course). Added `_normalize_prereq_with_metadata()` (with `normalize_prereq_str()` returning `[0]`) and `synthetic_out` on `_group_quantifiers()` to track synthetic parens from slash expansion (when not already wrapped in user parens) and quantifier grouping; updated `_unparen_leading_grade()` / `_propagated_branch_grade()` to cross synthetic slash/quantifier parens (not explicit user parens) and scan all `and_subs` rather than only `and_subs[-1]`. Added `_LEVEL_CHAIN_FOLLOW_PATTERN` to `dept_chain_pattern` and `expand_chain()` so omitted-dept numbers starting trailing level chains/ranges (e.g. `300 or 400-level`, `300-400 level`, `300- or 400-level`) are not prefixed with the preceding department.
+9. Updated `README.md` to match the verified implementation.
 
 ## In Progress / Not Built
 
-- Nothing left in progress for Round 4 on `feature-prereq-ast-v2`.
-- Explicitly not built (per scope): no UI, no degree/program model or 120-credit cap tracking, no professor ratings, no multi-term simulation, no scraper changes, and no `.env` or Supabase modifications.
+- Nothing left in progress for Round 5 on `feature-prereq-ast-v2`.
+- Explicitly not built (per scope): no UI, no degree/program model or 120-credit cap tracking, no professor ratings, no multi-term simulation, no scraper changes, no `requirements.txt` pinning changes, and no `.env` or Supabase modifications.
 
 ## Blocked
 
@@ -53,9 +57,9 @@
 ## Test Results
 
 - Command: `.\.venv\Scripts\python.exe -m pytest -v --no-header -q` (Python 3.13.7, pytest 9.2.0)
-- Result: **109 passed, 0 failed, 0 skipped** in 0.53s (1 external `PytestRemovedIn10Warning` from installed `anyio.pytest_plugin`):
+- Result: **111 passed, 0 failed, 0 skipped** in 0.79s (1 external `PytestRemovedIn10Warning` from installed `anyio.pytest_plugin`):
   - `testing/test_normalizer.py`: **22 passed**
-  - `testing/test_prereq_parser.py`: **86 passed**
+  - `testing/test_prereq_parser.py`: **88 passed**
   - `testing/test_scraper_import.py`: **1 passed**
 
 ## Local Catalog Audit (Local-Only / UNVERIFIED on Clean Checkouts)
@@ -66,9 +70,10 @@
 - **At `a70520e`**: `1,256` pure structured ASTs, `378` courses with `MANUAL_APPROVAL` (`489` nodes), `1` override hit (`CMPT 272`), `207` `UNKNOWN_COURSE_CODE`, `90` `AMBIGUOUS_PRECEDENCE`, `1` `HEURISTIC_ADJACENT_COURSES`.
 - **At `297bfab` (Round 2)**: `1,256` pure structured ASTs, `378` courses with `MANUAL_APPROVAL` (`487` nodes), `1` override hit (`CMPT 272`), `207` `UNKNOWN_COURSE_CODE`, `90` `AMBIGUOUS_PRECEDENCE`, `1` `HEURISTIC_ADJACENT_COURSES`.
 - **At `4cb2afa` (Round 3)**: `1,258` pure structured ASTs, `376` courses with `MANUAL_APPROVAL` (`482` nodes), `1` override hit (`CMPT 272`), `207` `UNKNOWN_COURSE_CODE`, `90` `AMBIGUOUS_PRECEDENCE`, `1` `HEURISTIC_ADJACENT_COURSES`.
-- **After Round 4 (`4e459bc`)**: `1,258` pure structured ASTs (`gained=0, lost=0, changed_pure=15, changed_manual=18` vs `4cb2afa`), `376` courses with `MANUAL_APPROVAL` (`479` nodes), `1` override hit (`CMPT 272`), `0` exceptions, `0` `__GRADE_` leaks, `0` `__DECLINED_AT_LEAST_` leaks, `0` stop-word dept codes, `0` unsatisfiable `AT_LEAST_N` (`count > len(children)`).
+- **After Round 4 (`4e459bc` / `ea3467b`)**: `1,258` pure structured ASTs (`gained=0, lost=0, changed_pure=15, changed_manual=18` vs `4cb2afa`), `376` courses with `MANUAL_APPROVAL` (`479` nodes), `1` override hit (`CMPT 272`), `0` exceptions, `0` `__GRADE_` leaks, `0` `__DECLINED_AT_LEAST_` leaks, `0` stop-word dept codes, `0` unsatisfiable `AT_LEAST_N` (`count > len(children)`).
   - `changed_pure` (`15`) vs `4cb2afa`: sibling `running_grade` propagation fixed silent `D` downgrades on `ACCT 430` (`ACCT 322` -> `C-`), `ECCS 170`/`175`/`220`/`225`/`270`/`275` (trailing course -> `C`), `ECDV 170`/`175`/`220`/`225`/`270`/`275` (trailing course -> `C`), `THAS 203` (`THAS 202` -> `C-`), and `THAS 215` (`THAS 234`, `THAS 237` -> `C-`).
   - `changed_manual` (`18`) vs `4cb2afa`: `DESN 395` upgraded `DESN 311`/`313` from `D` to `CR`; `FNCE 201`, `MGTS 315`, and `PSYC 315` stopped downgrading trailing courses to `D` by keeping the unparsed leading-grade prose wrapped in `MANUAL_APPROVAL`; `CHEM 498`, `SOCI 394`, and `SOCI 395` merged adjacent `MANUAL_APPROVAL` nodes (`482 -> 479`); and `CMPT 310`, `CYCW 205`, `ECCS 260`/`310`/`355`/`360`/`425`/`440`, `ENGL 493`/`494`, and `PNRS 357` changed only a trailing period inside `MANUAL_APPROVAL` text.
+- **After Round 5 (`32ae2ed`)**: `1,258` pure structured ASTs (`0` changed courses vs `ea3467b`), `376` courses with `MANUAL_APPROVAL` (`479` nodes), `1` override hit (`CMPT 272`), `0` exceptions, `0` `__GRADE_` leaks, `0` `__DECLINED_AT_LEAST_` leaks, `0` stop-word dept codes, `0` unsatisfiable `AT_LEAST_N`.
 - Warning counts: `207` `UNKNOWN_COURSE_CODE`, `90` `AMBIGUOUS_PRECEDENCE`, `1` `HEURISTIC_ADJACENT_COURSES` (`ACUP 112`).
 - Node counts: `115` `LEVEL_CHECK`, `100` `CREDIT_CHECK`, `10` `AT_LEAST_N`.
 
@@ -94,6 +99,11 @@
   2. Skipped wrapping in `_protect_unparsed_grade_clauses()` when `wrap_start == 0` and the span covers the whole string (up to an optional trailing period) so single-sentence fallbacks like `"CMPT 101 with a minimum grade of B in the previous term."` do not gain redundant outer parentheses; `_parse_expr()` still catches them via `_has_unparsed_leading_grade_clause()`.
   3. Propagated unparenthesized sibling leading grades (`running_grade`) across `OR`/`AND`/`;` branches (without leaking past explicit `(...)`), which fixed 15 pure catalog ASTs (`ACCT 430`, `ECCS`, `ECDV`, `THAS`) and `DESN 395` (`CR`).
 
+- **Round 5**:
+  1. Excluded `mark` from `_UNPARSED_GRADE_CORE` keywords because `MARK` is a real MacEwan department code.
+  2. Added `allow_cr_downgrade` to `_parse_branch_list()` (disabled inside `_parse_at_least_n()` when outer `current_grade != "D"`) so an outer `C-` scope is not overwritten by `CR` on a later item while preserving `BCSC 426`.
+  3. Kept `requirements.txt` untouched (Should-Fix #4): the unpinned entries (`beautifulsoup4`, `requests`, `python-dotenv`, `supabase`, `pytest`) pre-date this branch (`6e06c48`), and `ingest/prereq_parser.py` uses only Python stdlib. Recommend pinning versions in a separate `chore:` commit before merge.
+
 ## Known Limitations & UNVERIFIED
 
 - **Known parser limitations**:
@@ -104,6 +114,7 @@
   - Unparenthesized exclusion, multi-branch trailing exclusion, declined-`AT_LEAST_N`, semicolon quantifier, and unparsed-leading-grade scanners are heuristic boundary scanners verified on the tested shapes and local catalog; unusual prose outside tested forms should still be reviewed via `MANUAL_APPROVAL`/overrides.
   - Remaining `376` courses with `MANUAL_APPROVAL` are mainly consent/permission, high school/placement, standing, or mixed prose.
   - `Restrictions`, `Notes`, and corequisites are not parsed yet; `testing/test_query.py` remains excluded from default `pytest` runs via `pytest.ini`.
+- Unpinned dependencies in `requirements.txt` (pre-existing from `6e06c48`; outside parser scope on this branch).
 - **UNVERIFIED**:
   - Clean-checkout reproduction of `MacEwan_courses.json` audit numbers (file is gitignored).
   - Live Supabase ingest (`ingest/ingest_supabase.py`) and `testing/test_query.py` (no `.env`/database verification run).
