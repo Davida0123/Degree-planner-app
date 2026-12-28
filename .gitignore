@@ -9,4 +9,6 @@ prereq_audit_warnings.json
 
 #Virtual environment & cache
 venv/
+.venv/
 __pycache__/
+.pytest_cache/
