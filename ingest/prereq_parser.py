@@ -108,9 +108,9 @@ LEADING_GRADE_FULL_RE = re.compile(
     r"^(?:[Aa]\s+)?"
     r"(?:[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Gg][Rr][Aa][Dd][Ee][Ss]?(?:\s+[Oo][Ff])?"
     r"|[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]\s+[Aa][Tt]\s+[Ll][Ee][Aa][Ss][Tt]"
-    r"|[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]"
+    r"|[Gg][Rr][Aa][Dd][Ee][Ss]?(?:\s+[Oo][Ff])?"
     r"|[Aa][Tt]\s+[Ll][Ee][Aa][Ss][Tt](?:\s+[Aa])?"
-    r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Oo][Ff]"
+    r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Oo][Ff](?:\s+[Aa])?"
     r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm])\s+"
     + GRADE_CAPTURE_PATTERN
     + r"(?:\s+(?i:or\s+(?:better|higher|above|greater)))?"
@@ -122,18 +122,24 @@ LEADING_GRADE_SHORT_RE = re.compile(
     + r"(?:\s+(?i:or\s+(?:better|higher|above|greater)))?"
     + r"\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
 )
+_SPACED_SIGN_GRADE = r"(?:[A-Za-z][+-]{1,2}|[A-F]\s+[+-]{1,2})"
+_WORD_SIGN_GRADE = r"[A-F]\s+(?i:plus|minus)"
+_PCT_GRADE = r"\d+(?:\.\d+)?(?:\s*%|\s+(?i:percent|per\s+cent))"
+_PAREN_QUAL = r"(?:\s*\([^()]{1,30}\))?"
 _UNPARSED_GRADE_COMP = (
-    r"(?i:or\s+(?:better|higher|above|greater|equivalent|more|passing|comparable))"
+    r"(?i:or\s+(?:better|higher|above|greater|equivalent|more|passing|comparable)"
+    r"(?:\s+(?:grade|standing|score|mark))?)"
+)
+_UNPARSED_GRADE_TAIL = rf"(?:{_PAREN_QUAL}(?:\s+{_UNPARSED_GRADE_COMP})?{_PAREN_QUAL})"
+_TIER1_GRADE_TOK = (
+    r"(?:\([^()]{1,30}\)|(?!\b(?i:in|for|credits?|courses?|level)\b)[^\s;,()]+)"
 )
 _UNPARSED_GRADE_CORE = (
-    r"(?:(?:(?i:a)\s+)?(?:(?i:minimum\s+grades?(?:\s+of)?|grades?\s+of\s+at\s+least|grades?\s+of))\s+"
-    r"(?:(?!\b(?i:in|for|credits?|courses?|level)\b)[^\s;,()])+(?:\s+(?!\b(?i:in|for|credits?|courses?|level)\b)[^\s;,()]+){0,4}"
-    r"|(?:(?i:a)\s+)?(?:(?i:at\s+least(?:\s+a)?|minimum(?:\s+of)?))\s+"
-    r"(?:[A-Za-z][+-]{1,2}|[A-F]\s+(?i:plus|minus)|\d+(?:\.\d+)?(?:\s*%|\s+(?i:percent|per\s+cent))|(?:CR|[A-F][+-]?))"
-    rf"(?:\s+{_UNPARSED_GRADE_COMP})?"
-    r"|(?:(?i:a)\s+)?(?:[A-Za-z][+-]{1,2}|[A-F]\s+(?i:plus|minus)|\d+(?:\.\d+)?(?:\s*%|\s+(?i:percent|per\s+cent))"
-    rf"|(?:CR|[A-F][+-]?)\s+{_UNPARSED_GRADE_COMP})"
-    rf"(?:\s+{_UNPARSED_GRADE_COMP})?)"
+    rf"(?:(?:(?i:a)\s+)?(?:(?i:minimum\s+grades?(?:\s+of)?|grades?\s+of\s+at\s+least|grades?(?:\s+of)?))\s+"
+    rf"{_TIER1_GRADE_TOK}(?:\s+{_TIER1_GRADE_TOK}){{0,7}}"
+    rf"|(?:(?i:a)\s+)?(?:(?i:at\s+least(?:\s+a)?|minimum(?:\s+of(?:\s+a)?)?))\s+"
+    rf"(?:{_SPACED_SIGN_GRADE}|{_WORD_SIGN_GRADE}|{_PCT_GRADE}|(?:CR|[A-F][+-]?)){_UNPARSED_GRADE_TAIL}"
+    rf"|(?:(?i:a)\s+)?(?:{_SPACED_SIGN_GRADE}|{_WORD_SIGN_GRADE}|{_PCT_GRADE}|(?:CR|[A-F][+-]?)){_UNPARSED_GRADE_TAIL})"
     r"\s+(?i:in|for)\s+"
 )
 UNPARSED_LEADING_GRADE_RE = re.compile(rf"^{_UNPARSED_GRADE_CORE}")
@@ -290,8 +296,10 @@ def _strip_outer_parens(text: str) -> str:
     return cleaned
 
 
-def _has_upcoming_semi_or(text: str, start_semi: int) -> bool:
-    """Return True if semicolon segments after `start_semi` form a parseable list ending in '; or'."""
+def _has_upcoming_semi_or(
+    text: str, start_semi: int, *, prefix_has_rule: bool = False
+) -> bool:
+    """Return True if semicolon segments around `start_semi` form a list ending in '; or'."""
     k = start_semi + 1
     rel_depth = 0
     seg_start = k
@@ -324,7 +332,9 @@ def _has_upcoming_semi_or(text: str, start_semi: int) -> bool:
     )
     if first_or is None:
         return False
-    return all(_has_parseable_rule(seg) for seg in segments[: first_or + 1])
+    return prefix_has_rule or any(
+        _has_parseable_rule(seg) for seg in segments[: first_or + 1]
+    )
 
 
 def _group_quantifiers(text: str) -> str:
@@ -373,7 +383,9 @@ def _group_quantifiers(text: str) -> str:
                     if len(split_at_top_level(text[match.end():j], TOP_LEVEL_OR_RE)) > 1:
                         span_end = j
                         break
-                    if _has_upcoming_semi_or(text, j):
+                    if _has_upcoming_semi_or(
+                        text, j, prefix_has_rule=_has_parseable_rule(text[match.end():j])
+                    ):
                         in_semi_list = True
                         if re.match(r"^or\b", after_semi, re.IGNORECASE):
                             seen_semi_or = True
@@ -883,6 +895,84 @@ def _protect_exclusions(text: str) -> str:
     return "".join(out)
 
 
+def _find_clause_start(text: str, pos: int) -> int:
+    """Walk backward from `pos` to the start of the enclosing clause."""
+    depth = 0
+    idx = pos - 1
+    while idx >= 0:
+        ch = text[idx]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth > 0:
+                depth -= 1
+            else:
+                res = idx + 1
+                while res < pos and text[res].isspace():
+                    res += 1
+                return res
+        elif depth == 0:
+            if ch in ";.,":
+                res = idx + 1
+                while res < pos and text[res].isspace():
+                    res += 1
+                return res
+            if ch.isalpha() and (idx + 1 >= len(text) or not text[idx + 1].isalnum()):
+                w_start = idx
+                while w_start > 0 and text[w_start - 1].isalnum():
+                    w_start -= 1
+                word = text[w_start : idx + 1].lower()
+                if word == "and":
+                    res = idx + 1
+                    while res < pos and text[res].isspace():
+                        res += 1
+                    return res
+                if word == "or" and not re.match(
+                    r"^\s*(?:better|higher|above|greater)\b",
+                    text[idx + 1 :],
+                    re.IGNORECASE,
+                ):
+                    res = idx + 1
+                    while res < pos and text[res].isspace():
+                        res += 1
+                    return res
+                idx = w_start
+        idx -= 1
+    res = 0
+    while res < pos and text[res].isspace():
+        res += 1
+    return res
+
+
+def _paren_depth_at(text: str, pos: int) -> int:
+    depth = 0
+    for ch in text[:pos]:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+    return depth
+
+
+def _first_top_level_clause(expr: str) -> str:
+    first = split_at_top_level(expr, r";")[0]
+    first = split_at_top_level(first, TOP_LEVEL_OR_RE)[0]
+    first = split_at_top_level(first, r"\band\b")[0]
+    return first
+
+
+def _has_unparsed_leading_grade_clause(expr: str) -> bool:
+    if _strip_leading_grade_scope(expr)[0] is not None:
+        return False
+    if UNPARSED_LEADING_GRADE_RE.match(expr):
+        return True
+    first_clause = _first_top_level_clause(expr)
+    return any(
+        _paren_depth_at(first_clause, m.start()) == 0
+        for m in LEADING_GRADE_ANY_RE.finditer(first_clause)
+    )
+
+
 def _protect_unparsed_grade_clauses(text: str) -> str:
     """Wrap clauses led by invalid/unparsed grade phrases so RHS options never downgrade to D."""
     out: list[str] = []
@@ -893,15 +983,17 @@ def _protect_unparsed_grade_clauses(text: str) -> str:
             out.append(text[i:])
             break
         start = match.start()
+        clause_start = _find_clause_start(text, start)
         if (
-            _strip_leading_grade_scope(text[start:])[0] is not None
-            or re.search(r"\(\s*$", text[:start])
+            _strip_leading_grade_scope(text[clause_start:])[0] is not None
+            or (clause_start >= i and re.search(r"\(\s*$", text[:clause_start]))
         ):
             out.append(text[i:match.end()])
             i = match.end()
             continue
 
-        out.append(text[i:start])
+        wrap_start = max(i, clause_start)
+        out.append(text[i:wrap_start])
         j = match.end()
         rel_depth = 0
         span_end = len(text)
@@ -950,7 +1042,14 @@ def _protect_unparsed_grade_clauses(text: str) -> str:
             else:
                 j += 1
 
-        raw_span = text[start:span_end]
+        if wrap_start == 0 and (
+            span_end == len(text) or text[span_end:].strip() == "."
+        ):
+            out.append(text[wrap_start:])
+            i = len(text)
+            continue
+
+        raw_span = text[wrap_start:span_end]
         trailing_ws_len = len(raw_span) - len(raw_span.rstrip())
         trailing_ws = raw_span[len(raw_span) - trailing_ws_len:] if trailing_ws_len else ""
         trimmed = raw_span.strip()
@@ -1673,6 +1772,19 @@ def _apply_exclusions_to_wildcards(wildcards: list[dict], codes: list[str]) -> N
             target["exclude"] = _dedupe_preserve_order(target.get("exclude", []) + [code])
 
 
+def _propagated_branch_grade(part: str, op: str) -> str | None:
+    g, rest = _strip_leading_grade_scope(part.strip())
+    if g is not None and not rest.startswith("("):
+        return g
+    if op == "OR":
+        and_subs = split_at_top_level(part, r"\band\b")
+        if len(and_subs) > 1:
+            g2, rest2 = _strip_leading_grade_scope(and_subs[-1].strip())
+            if g2 is not None and not rest2.startswith("("):
+                return g2
+    return None
+
+
 def _parse_branches_with_trailing_exclusion(
     expr: str,
     op: str,
@@ -1681,11 +1793,15 @@ def _parse_branches_with_trailing_exclusion(
     ambiguous_state: dict | None,
 ) -> dict:
     parsed_nodes: list[dict] = []
+    running_grade = current_grade
     for k, part in enumerate(parts):
         if k == 0:
             parsed_nodes.append(
-                _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
+                _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
             )
+            new_g = _propagated_branch_grade(part, op)
+            if new_g is not None:
+                running_grade = new_g
             continue
 
         part_body, excl_groups, had_comma = _split_trailing_exclusions(part)
@@ -1697,7 +1813,7 @@ def _parse_branches_with_trailing_exclusion(
                 )
         if excl_groups:
             part_body_node = _parse_expr(
-                part_body, current_grade, ambiguous_state=ambiguous_state
+                part_body, running_grade, ambiguous_state=ambiguous_state
             )
             earlier_wildcards = [
                 w for n in parsed_nodes for w in _collect_wildcard_nodes(n)
@@ -1709,8 +1825,11 @@ def _parse_branches_with_trailing_exclusion(
                 if earlier_wildcards or had_comma or not curr_wildcards:
                     return make_course_node(expr)
                 parsed_nodes.append(
-                    _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
+                    _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
                 )
+                new_g = _propagated_branch_grade(part_body, op)
+                if new_g is not None:
+                    running_grade = new_g
                 continue
 
             prefix_course_codes = set().union(
@@ -1731,8 +1850,11 @@ def _parse_branches_with_trailing_exclusion(
                 return make_course_node(expr)
             else:
                 parsed_nodes.append(
-                    _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
+                    _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
                 )
+            new_g = _propagated_branch_grade(part_body, op)
+            if new_g is not None:
+                running_grade = new_g
             continue
 
         if op == "OR":
@@ -1743,10 +1865,10 @@ def _parse_branches_with_trailing_exclusion(
                 )
                 if sub0_groups:
                     sub0_node = _parse_expr(
-                        sub0_body, current_grade, ambiguous_state=ambiguous_state
+                        sub0_body, running_grade, ambiguous_state=ambiguous_state
                     )
                     rest_and_nodes = [
-                        _parse_expr(s, current_grade, ambiguous_state=ambiguous_state)
+                        _parse_expr(s, running_grade, ambiguous_state=ambiguous_state)
                         for s in and_subs[1:]
                     ]
                     earlier_wildcards = [
@@ -1760,9 +1882,12 @@ def _parse_branches_with_trailing_exclusion(
                             return make_course_node(expr)
                         parsed_nodes.append(
                             _parse_expr(
-                                part, current_grade, ambiguous_state=ambiguous_state
+                                part, running_grade, ambiguous_state=ambiguous_state
                             )
                         )
+                        new_g = _propagated_branch_grade(part, op)
+                        if new_g is not None:
+                            running_grade = new_g
                         continue
 
                     prefix_course_codes = set().union(
@@ -1784,14 +1909,20 @@ def _parse_branches_with_trailing_exclusion(
                     else:
                         parsed_nodes.append(
                             _parse_expr(
-                                part, current_grade, ambiguous_state=ambiguous_state
+                                part, running_grade, ambiguous_state=ambiguous_state
                             )
                         )
+                    new_g = _propagated_branch_grade(part, op)
+                    if new_g is not None:
+                        running_grade = new_g
                     continue
 
         parsed_nodes.append(
-            _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
+            _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
         )
+        new_g = _propagated_branch_grade(part, op)
+        if new_g is not None:
+            running_grade = new_g
 
     return _make_logic_node(op, parsed_nodes)
 
@@ -1806,7 +1937,7 @@ def _parse_expr(
     # Guard declined N-of-M lists and unparsed leading grade scopes before semicolon splitting.
     if _is_declined_at_least_n(expr):
         return make_course_node(expr)
-    if _strip_leading_grade_scope(expr)[0] is None and UNPARSED_LEADING_GRADE_RE.match(expr):
+    if _has_unparsed_leading_grade_clause(expr):
         return make_course_node(expr)
 
     # 1. Handle top-level semicolons before splitting on 'or'/'and'.
@@ -1874,7 +2005,7 @@ def _parse_expr(
     # Keep declined/unparenthesized N-of-M lists and unparsed grade scopes intact as MANUAL_APPROVAL.
     if _is_declined_at_least_n(expr):
         return make_course_node(expr)
-    if _strip_leading_grade_scope(expr)[0] is None and UNPARSED_LEADING_GRADE_RE.match(expr):
+    if _has_unparsed_leading_grade_clause(expr):
         return make_course_node(expr)
 
     # Apply trailing exclusions across parenthesized multi-branch groups.

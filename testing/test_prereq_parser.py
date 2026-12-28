@@ -1760,22 +1760,29 @@ def test_leading_grade_variants_fail_closed_and_parse_greater_and_missing_of():
 
 
 def test_soft_hyphen_overrides_semicolon_one_of_and_ambiguity_edges():
-    # Should-Fix #1: soft hyphen normalization in by_raw override lookup
+    # Should-Fix #1: soft hyphen normalization in by_raw override lookup (distinct sentinel AST)
     overrides_plain = {
-        "by_raw": {"a minimum grade of c- in econ 389.": course("ECON 389", "C-")},
+        "by_raw": {"a minimum grade of c- in econ 389.": course("ECON 389", "B+")},
         "by_course": {},
     }
     assert parse_prereq_to_ast(
         "A minimum grade of C\u00ad- in ECON 389.", overrides=overrides_plain
-    ) == course("ECON 389", "C-")
+    ) == course("ECON 389", "B+")
+    assert (
+        audit_catalog(
+            {"ECON 489": {"Prerequisites": "A minimum grade of C\u00ad- in ECON 389."}},
+            overrides=overrides_plain,
+        )["override_hits"]
+        == 1
+    )
 
     overrides_soft = {
-        "by_raw": {"a minimum grade of c\u00ad- in econ 389.": course("ECON 389", "C-")},
+        "by_raw": {"a minimum grade of c\u00ad- in econ 389.": course("ECON 389", "B+")},
         "by_course": {},
     }
     assert parse_prereq_to_ast(
         "A minimum grade of C- in ECON 389.", overrides=overrides_soft
-    ) == course("ECON 389", "C-")
+    ) == course("ECON 389", "B+")
 
     # Should-Fix #3: semicolon-separated "One of the following: ..."
     ast_semi_one = parse_prereq_to_ast(
@@ -2016,3 +2023,91 @@ def test_non_final_multi_branch_exclusions_and_paren_same_dept_comma_or_exclusio
         3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111", "ENGL 211"]
     )
     assert evaluate_ast(ast_slash_or_engl, {"ENGL 211": "A"})["satisfied"] is False
+
+
+def test_leading_grade_mid_clause_parens_spaced_signs_and_sibling_propagation():
+    # Parsed cleanly (never downgraded to D)
+    for raw, grade_val in [
+        ("Grade C- in CMPT 101 or CMPT 103", "C-"),
+        ("Minimum of a C- in CMPT 101 or CMPT 103", "C-"),
+        ("A minimum of a B in CMPT 101 or CMPT 103", "B"),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast == logic("OR", course("CMPT 101", grade_val), course("CMPT 103", grade_val))
+        assert evaluate_ast(ast, {"CMPT 103": "D"})["satisfied"] is False
+        assert evaluate_ast(ast, {"CMPT 103": grade_val})["satisfied"] is True
+
+    # Failed closed MANUAL_APPROVAL (never downgraded to D)
+    for raw in [
+        "At least a minimum grade of C- in CMPT 101 or CMPT 103",
+        "A passing grade of C- in CMPT 101 or CMPT 103",
+        "Minimum final grade of C- in CMPT 101 or CMPT 103",
+        "Minimum grade of C- (70%) in CMPT 101 or CMPT 103",
+        "Minimum grade of 70% (B-) in CMPT 101 or CMPT 103",
+        "70% (B-) in CMPT 101 or CMPT 103",
+        "Minimum grade of C- or higher (or equivalent) in CMPT 101 or CMPT 103",
+        "At least a C - in CMPT 101 or CMPT 103",
+        "C - in CMPT 101 or CMPT 103",
+        "C- or equivalent grade in CMPT 101 or CMPT 103",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, {"CMPT 103": "D"})["satisfied"] is False
+
+    ast_or_unparsed = parse_prereq_to_ast(
+        "CMPT 200 or a passing grade of C- in CMPT 101 or CMPT 103"
+    )
+    assert evaluate_ast(ast_or_unparsed, {"CMPT 103": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_or_unparsed, {"CMPT 200": "D"})["satisfied"] is True
+
+    # Sibling grade-scope propagation across OR / AND / ; (never downgraded to D)
+    for raw in [
+        "Minimum grade of 70% in CMPT 101 or a minimum grade of C- in CMPT 103 or CMPT 200",
+        "Consent of department or a minimum grade of C- in CMPT 103 or CMPT 200",
+        "CMPT 101; or a minimum grade of C- in CMPT 103; or CMPT 200",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert evaluate_ast(ast, {"CMPT 200": "D"})["satisfied"] is False
+        assert evaluate_ast(ast, {"CMPT 200": "C-"})["satisfied"] is True
+
+    ast_or_prop = parse_prereq_to_ast(
+        "CMPT 101 or a minimum grade of C- in CMPT 103 or CMPT 200"
+    )
+    assert evaluate_ast(ast_or_prop, {"CMPT 200": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_or_prop, {"CMPT 200": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_or_prop, {"CMPT 101": "D"})["satisfied"] is True
+
+    assert parse_prereq_to_ast(
+        "ECCS 155, and a minimum grade of C in ECCS 170 and ECCS 175."
+    ) == logic(
+        "AND",
+        course("ECCS 155", "D"),
+        course("ECCS 170", "C"),
+        course("ECCS 175", "C"),
+    )
+
+    # Explicit parenthesized grade scope must not leak to subsequent siblings
+    ast_paren_no_leak = parse_prereq_to_ast(
+        "CMPT 101 and a minimum grade of C- in (CMPT 103 or CMPT 200) and STAT 151"
+    )
+    assert evaluate_ast(
+        ast_paren_no_leak, {"CMPT 101": "D", "CMPT 103": "C-", "STAT 151": "D"}
+    )["satisfied"] is True
+
+
+def test_semicolon_one_of_with_prose_middle_branch():
+    ast_prose = parse_prereq_to_ast(
+        "One of the following: CMPT 101; consent of department; or CMPT 200."
+    )
+    assert ast_prose == logic(
+        "OR",
+        course("CMPT 101"),
+        manual("consent of department"),
+        course("CMPT 200"),
+    )
+    assert evaluate_ast(ast_prose, {"CMPT 101": "D"})["satisfied"] is True
+
+    ast_all_prose = parse_prereq_to_ast(
+        "One of the following: consent of instructor; or permission of department."
+    )
+    assert ast_all_prose["node_type"] == "MANUAL_APPROVAL"
