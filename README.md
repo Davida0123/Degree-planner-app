@@ -6,26 +6,26 @@ A Python backend toolkit for scraping the MacEwan University course catalog, par
 
 - **Course Catalog Scraper (`source/scraper.py`)**: Scrapes department course offerings from `calendar.macewan.ca` using `requests` and `BeautifulSoup` and writes `MacEwan_courses.json` (gitignored, generated locally when run as `__main__`).
 - **Prerequisite Parser & 4-Layer Confidence Pipeline (`ingest/prereq_parser.py`, `ingest/prereq_overrides.json`)**:
-  - `normalize_prereq_str(raw_txt)`: Normalizes Unicode dashes, expands omitted department chains, standardizes slashes, serial `or` lists, implicit `and` commas, and preserves `one of` / `either` grouping.
-  - `parse_prereq_to_ast(raw, *, course_code=None, overrides=None, known_courses=None, warnings_out=None)`: Deterministically parses raw prerequisite strings into a nested logical AST using 4 layered stages:
-    1. **Curated Override Map** (`ingest/prereq_overrides.json` `by_course` / `by_raw`) for known ambiguous strings (e.g. `CMPT 272`).
-    2. **Catalog Validation** against `known_courses` (emits `UNKNOWN_COURSE_CODE` warnings without dropping legacy/retired course codes).
-    3. **Safe Heuristic Fallback** for space-separated adjacent course codes (emits `HEURISTIC_ADJACENT_COURSES` warnings).
-    4. **Ambiguity Logging** for unparenthesized mixed `AND`/`OR` strings (`AMBIGUOUS_PRECEDENCE` warnings) and `audit_catalog(catalog, warning_log_path=...)` batch auditing.
+  - `normalize_prereq_str(raw_txt)`: Normalizes Unicode dashes (`–`, `—`, `−`), converts symmetric `and/or` to `or`, expands omitted department chains using strictly uppercase stop-word-guarded department tokens (so lowercase English words and `AND`/`ANY`/`ONE`/`FROM` never become course or department codes), standardizes slashes, serial `or` lists, and implicit `and` commas, preserves `one of` / `either` / `one of the following courses:` grouping (stopping at commas, semicolons, and `and`), and groups `AT_LEAST_N` lists before implicit-`and` conversion (never consuming `and` and stopping on bare commas once `or` appears).
+  - `parse_prereq_to_ast(raw, *, course_code=None, overrides=None, known_courses=None, warnings_out=None)`: Strips balanced parenthesized `(Note: ...)` editorial notes (including nested parens), protects `or higher`/`or above` and multi-level `or` ranges without dropping department restrictions, enforces course-only `not including` exclusions (non-course exclusions fall back to `MANUAL_APPROVAL`, unparenthesized `not including` never swallows following `and` clauses), rejects `0` counts/credits and `D-`, preserves trailing grade text on `MANUAL_APPROVAL` fallbacks, and applies 4 layered stages:
+    1. **Curated Override Map** (`ingest/prereq_overrides.json` `by_course` / `by_raw`) for known ambiguous strings (e.g. `CMPT 272`); `load_overrides()` returns deep copies so callers cannot mutate the cache.
+    2. **Catalog Validation** against `known_courses` across `COURSE_CHECK` nodes and `LEVEL_CHECK`/`CREDIT_CHECK` `exclude` lists (emits `UNKNOWN_COURSE_CODE` warnings without dropping legacy/retired course codes).
+    3. **Safe Heuristic Fallback** for space-separated uppercase adjacent course codes, excluding `level` suffixes (emits `HEURISTIC_ADJACENT_COURSES` warnings).
+    4. **Structural Ambiguity Logging** inside `_parse_expr` for mixed `AND`/`OR` (and mixed `;`/`or` with `;`/`and`) precedence without false positives on `or better`/`or higher`/`or above`, parenthesized groups, or `AT_LEAST_N` lists, and without false negatives when parens, editorial notes, or semicolons are present (`AMBIGUOUS_PRECEDENCE`). All warning kinds use a consistent schema (`kind`, `course_code` for the audited course, `raw`, `detail`, plus `unknown_course_code` on `UNKNOWN_COURSE_CODE`). `audit_catalog(catalog, warning_log_path=...)` excludes whitespace-only entries from `non_na_courses` and counts `by_course` overrides even when raw text is `"N/A"`.
   - **AST Node Types**:
     - `NONE`: Empty or `"N/A"` prerequisites.
     - `AND`, `OR`: Logical combinators over child nodes.
-    - `COURSE_CHECK`: Specific course (`course_code`, `min_grade` supporting letter grades and `CR`).
-    - `LEVEL_CHECK`: Level/department filter (`departments`, `min_level`, `max_level`, `count`, `min_grade`, `exclude`).
+    - `COURSE_CHECK`: Specific course (`course_code`, `min_grade` supporting `CR` and `A+`–`D`; `D-` is rejected to `MANUAL_APPROVAL`).
+    - `LEVEL_CHECK`: Level/department filter (`departments`, `min_level`, `max_level`, `count`, `min_grade`, `exclude`); non-contiguous multi-level `or` (e.g. `100-level or 300-level`) expands to an `OR` of `LEVEL_CHECK` nodes when `count == 1`.
     - `CREDIT_CHECK`: Credit threshold (`min_credits`, `departments`, `min_level`, `max_level`, `min_grade`, `exclude`).
-    - `AT_LEAST_N`: N-of-M course list (`count`, `children`).
-    - `MANUAL_APPROVAL`: Non-automatable rules (`raw_text`), such as consent of department, high school prerequisites, or program admission/standing.
+    - `AT_LEAST_N`: N-of-M course list (`count`, `children`), parsed after top-level `OR`/`AND` with balanced-paren checking.
+    - `MANUAL_APPROVAL`: Non-automatable rules (`raw_text`), such as consent of department, high school prerequisites, non-course exclusions, or program admission/standing.
 - **Prerequisite Evaluator (`evaluate_ast`)**:
-  - Evaluates any AST against `{course_code: grade}` with MacEwan letter grade order (`A+ > A > A- > B+ > B > B- > C+ > C > C- > D+ > D > F`) and non-letter symbols:
+  - Evaluates any AST against `{course_code: grade}` with Unicode dash normalization in both `taken` grades and `grade_satisfies()`, eager `min_grade` validation on `COURSE_CHECK`/`LEVEL_CHECK`/`CREDIT_CHECK` (even when `taken` is empty), MacEwan letter grade order (`A+ > A > A- > B+ > B > B- > C+ > C > C- > D+ > D > F`, no `D-`), and non-letter symbols:
     - `CR` / `TR`: Satisfies `CR` and letter requirements up to `C-`.
-    - `IP` (In Progress): Controlled via `allow_in_progress=False` (strict) or `True` (conditional planning; prefers completed branches in `OR`/`AT_LEAST_N` and reports used `IP` courses in `in_progress`).
+    - `IP` (In Progress): Controlled via `allow_in_progress=False` (strict) or `True` (conditional planning). Strict mode reports matching `IP` courses consistently in `in_progress` across `COURSE_CHECK`, `LEVEL_CHECK`, `CREDIT_CHECK`, and `AT_LEAST_N`; lenient mode prefers completed branches/courses when satisfied.
     - `NC`, `NCR`, `W`, `AU`, `AW`, `IN`: Never satisfy prerequisites.
-  - Supports `course_credits` lookup (default `3.0` credits per course) for `CREDIT_CHECK` evaluation and returns `{"satisfied", "missing", "reason", "in_progress"}`.
+  - Supports `course_credits` lookup (default `3.0` credits per course) for `CREDIT_CHECK` evaluation, includes level range and excluded course codes in `LEVEL_CHECK`/`CREDIT_CHECK` descriptions, and returns `{"satisfied", "missing", "reason", "in_progress"}`.
 - **Supabase Catalog Ingest (`ingest/ingest_supabase.py`)**: Reads `MacEwan_courses.json` and upserts course records in batches of 500 into the Supabase `courses` table using environment variables from `.env`.
 - **Automated Tests (`testing/`)**: Offline `pytest` unit tests covering normalization, AST parsing, non-letter grades, `LEVEL_CHECK`/`CREDIT_CHECK`/`AT_LEAST_N`, the 4-layer pipeline, and scraper import safety.
 
@@ -47,7 +47,7 @@ A Python backend toolkit for scraping the MacEwan University course catalog, par
    ```powershell
    python -m pytest -q
    ```
-   `pytest.ini` sets `pythonpath = .` and ignores `testing/test_query.py`, which is a manual Supabase read check that requires `.env` credentials.
+   `pytest.ini` sets `pythonpath = .` and ignores `testing/test_query.py`, which is a manual Supabase read check that requires `.env` credentials. `.venv/` and `.pytest_cache/` are gitignored.
 
 ## Design Decisions
 
