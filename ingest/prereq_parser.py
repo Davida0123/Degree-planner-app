@@ -806,6 +806,58 @@ def _is_same_dept_course_start(so_far: str, after: str) -> bool:
     return bool(m and m.group(1) == last_dept)
 
 
+def _scan_exclusion_prefix_depts(fragment: str) -> set[str] | None:
+    cleaned = fragment.strip().rstrip(",").strip()
+    if not cleaned:
+        return set()
+    unwrapped = _strip_outer_parens(cleaned)
+    if unwrapped != cleaned:
+        return _scan_exclusion_prefix_depts(unwrapped)
+    norm = _protect_level_ranges(cleaned)
+    standalone_comma_re = (
+        r",\s*(?=\d+(?:\.\d+)?\s+credits?\b"
+        r"|(?:a|an|any|one|two|three|four|five|six)\s+(?:[1-9]00\b|credits?\b))"
+    )
+    for delim in (r";", TOP_LEVEL_OR_RE, r"\band\b", standalone_comma_re):
+        parts = split_at_top_level(norm, delim)
+        if len(parts) > 1:
+            all_depts: set[str] = set()
+            for part in parts:
+                part_res = _scan_exclusion_prefix_depts(part)
+                if part_res is None:
+                    return None
+                all_depts.update(part_res)
+            return all_depts
+    open_idx = norm.find("(")
+    if open_idx != -1:
+        depth = 0
+        close_idx = -1
+        for idx in range(open_idx, len(norm)):
+            ch = norm[idx]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    close_idx = idx
+                    break
+        if close_idx != -1:
+            outside = (norm[:open_idx] + " " + norm[close_idx + 1 :]).strip()
+            if PAREN_EXCLUSION_START_RE.match(norm[open_idx : close_idx + 1]):
+                return _scan_exclusion_prefix_depts(outside)
+            res_in = _scan_exclusion_prefix_depts(norm[open_idx + 1 : close_idx])
+            if res_in is None:
+                return None
+            res_out = _scan_exclusion_prefix_depts(outside)
+            if res_out is None:
+                return None
+            return res_in | res_out
+    seg_depts = set(re.findall(rf"\b({DEPT_TOKEN_PATTERN})\b(?!\s+\d{{3}})", norm))
+    if not seg_depts and (LEVEL_HINT_RE.search(norm) or CREDIT_HINT_RE.search(norm)):
+        return None
+    return seg_depts
+
+
 def _extract_exclusion_target_depts(text: str, excl_start: int) -> set[str] | None:
     """Return target dept codes before an exclusion, None if any-dept wildcard, or empty set."""
     depth = 0
@@ -823,25 +875,38 @@ def _extract_exclusion_target_depts(text: str, excl_start: int) -> set[str] | No
         elif depth == 0 and _is_sentence_period(text, idx):
             clause_start = idx + 1
             break
-    prefix = _protect_level_ranges(text[clause_start:excl_start])
-    all_depts: set[str] = set()
-    standalone_comma_re = (
-        r",\s*(?=\d+(?:\.\d+)?\s+credits?\b"
-        r"|(?:a|an|any|one|two|three|four|five|six)\s+(?:[1-9]00\b|credits?\b))"
+    return _scan_exclusion_prefix_depts(text[clause_start:excl_start])
+
+
+def _is_excluded_paren_group_start(
+    so_far: str, after: str, target_depts: set[str] | None
+) -> bool:
+    if not after.startswith("("):
+        return False
+    depth = 0
+    close_idx = -1
+    for idx, ch in enumerate(after):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                close_idx = idx
+                break
+    if close_idx == -1:
+        return False
+    inner = after[1:close_idx].strip()
+    if not _is_valid_pre_expand_exclusion_list(inner):
+        return False
+    codes = COURSE_CODE_RE.findall(inner)
+    if not codes:
+        return False
+    return all(
+        target_depts is None
+        or dept in target_depts
+        or _is_same_dept_course_start(so_far, f"{dept} 100")
+        for dept, _ in codes
     )
-    for semi_seg in split_at_top_level(prefix, r";"):
-        for or_seg in split_at_top_level(semi_seg, TOP_LEVEL_OR_RE):
-            for and_seg in split_at_top_level(or_seg, r"\band\b"):
-                for seg in split_at_top_level(and_seg, standalone_comma_re):
-                    seg_depts = set(
-                        re.findall(rf"\b({DEPT_TOKEN_PATTERN})\b(?!\s+\d{{3}})", seg)
-                    )
-                    if not seg_depts and (
-                        LEVEL_HINT_RE.search(seg) or CREDIT_HINT_RE.search(seg)
-                    ):
-                        return None
-                    all_depts.update(seg_depts)
-    return all_depts
 
 
 def _is_excluded_dept_course_start(
@@ -917,12 +982,17 @@ def _protect_exclusions(text: str) -> str:
                     after_comma = text[j + 1:].lstrip()
                     and_after_comma = re.match(r"^and\b\s*", after_comma, re.IGNORECASE)
                     if and_after_comma:
+                        if not _is_valid_pre_expand_exclusion_list(so_far):
+                            j += 1
+                            continue
                         after_and = after_comma[and_after_comma.end():]
-                        if _is_valid_pre_expand_exclusion_list(so_far) and (
-                            OMITTED_COURSE_NUM_RE.match(after_and)
-                            or (
-                                not seen_list_conj
-                                and _is_excluded_dept_course_start(
+                        if OMITTED_COURSE_NUM_RE.match(after_and) or (
+                            not seen_list_conj
+                            and (
+                                _is_excluded_dept_course_start(
+                                    so_far, after_and, target_depts
+                                )
+                                or _is_excluded_paren_group_start(
                                     so_far, after_and, target_depts
                                 )
                             )
@@ -936,7 +1006,13 @@ def _protect_exclusions(text: str) -> str:
                         after_or = after_comma[or_after_comma.end():]
                         if _is_valid_pre_expand_exclusion_list(so_far) and (
                             STANDALONE_PREREQ_START_RE.match(after_or)
-                            or after_or.startswith("(")
+                            or (
+                                after_or.startswith("(")
+                                and (target_depts is None or bool(target_depts))
+                                and not _is_excluded_paren_group_start(
+                                    so_far, after_or, target_depts
+                                )
+                            )
                             or AT_LEAST_N_PREFIX_RE.match(after_or)
                             or QUANTIFIER_RE.match(after_or)
                             or (
@@ -967,6 +1043,13 @@ def _protect_exclusions(text: str) -> str:
                                 seen_list_conj
                                 or seen_paren_group
                                 or (
+                                    seen_slash
+                                    and target_depts is None
+                                    and not _is_same_dept_course_start(
+                                        so_far, after_comma
+                                    )
+                                )
+                                or (
                                     bool(target_depts)
                                     and not _is_excluded_dept_course_start(
                                         so_far, after_comma, target_depts
@@ -983,12 +1066,17 @@ def _protect_exclusions(text: str) -> str:
                     and_match = re.match(r"\band\b", text[j:], re.IGNORECASE)
                     if and_match:
                         so_far_clean = text[match.end():j].rstrip().rstrip(",").strip()
+                        if not _is_valid_pre_expand_exclusion_list(so_far_clean):
+                            j += and_match.end()
+                            continue
                         after_and = text[j + and_match.end():].lstrip()
-                        if _is_valid_pre_expand_exclusion_list(so_far_clean) and (
-                            OMITTED_COURSE_NUM_RE.match(after_and)
-                            or (
-                                not seen_list_conj
-                                and _is_excluded_dept_course_start(
+                        if OMITTED_COURSE_NUM_RE.match(after_and) or (
+                            not seen_list_conj
+                            and (
+                                _is_excluded_dept_course_start(
+                                    so_far_clean, after_and, target_depts
+                                )
+                                or _is_excluded_paren_group_start(
                                     so_far_clean, after_and, target_depts
                                 )
                             )
@@ -1004,19 +1092,20 @@ def _protect_exclusions(text: str) -> str:
                         after_or = text[j + or_match.end():].lstrip()
                         if _is_valid_pre_expand_exclusion_list(so_far_clean) and (
                             STANDALONE_PREREQ_START_RE.match(after_or)
+                            or AT_LEAST_N_PREFIX_RE.match(after_or)
+                            or QUANTIFIER_RE.match(after_or)
                             or (
-                                (seen_list_conj or seen_slash or seen_paren_group)
-                                and (
-                                    after_or.startswith("(")
-                                    or AT_LEAST_N_PREFIX_RE.match(after_or)
-                                    or QUANTIFIER_RE.match(after_or)
-                                    or (
-                                        bool(target_depts)
-                                        and re.match(rf"^{COURSE_CODE_PATTERN}", after_or)
-                                        and not _is_excluded_dept_course_start(
-                                            so_far_clean, after_or, target_depts
-                                        )
-                                    )
+                                after_or.startswith("(")
+                                and (target_depts is None or bool(target_depts))
+                                and not _is_excluded_paren_group_start(
+                                    so_far_clean, after_or, target_depts
+                                )
+                            )
+                            or (
+                                bool(target_depts)
+                                and re.match(rf"^{COURSE_CODE_PATTERN}", after_or)
+                                and not _is_excluded_dept_course_start(
+                                    so_far_clean, after_or, target_depts
                                 )
                             )
                         ):

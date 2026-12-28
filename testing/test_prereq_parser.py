@@ -2617,3 +2617,60 @@ def test_recursive_semicolon_exclusions_and_grade_propagation():
         ast_semi_paren,
         {"CMPT 101": "D", "CMPT 103": "D", "CMPT 200": "C-", "STAT 151": "D"},
     )["satisfied"] is True
+
+
+def test_exclusion_prose_and_paren_target_depts_and_slash_or_boundaries():
+    # Must-Fix #1: and / , and after non-course prose must not leak excluded or COURSE
+    for raw, probe in [
+        ("3 credits of ENGL not including creative writing and topics or ENGL 108", {"ENGL 108": "A"}),
+        ("a 300-level CMPT course excluding reading and seminar courses or CMPT 310", {"CMPT 310": "A"}),
+        ("3 credits of ENGL not including ENGL 108, creative writing, and ENGL 111 or ENGL 211", {"ENGL 211": "A"}),
+        ("a 300-level CMPT course not including topics and CMPT 310, or CMPT 315", {"CMPT 315": "A"}),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, probe)["satisfied"] is False
+
+    ast_and_paren = parse_prereq_to_ast(
+        "3 credits of ENGL not including ENGL 108 and (ENGL 111 or ENGL 211)"
+    )
+    assert ast_and_paren == credit_check(
+        3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111", "ENGL 211"]
+    )
+    assert evaluate_ast(ast_and_paren, {"ENGL 111": "A"})["satisfied"] is False
+
+    # Must-Fix #2: parenthesized prefixes preserve any-dept wildcard status
+    for raw in [
+        "(any 300-level course or a 300-level CMPT course), not including CMPT 310 and MATH 310",
+        "(3 credits of 300-level courses or 3 credits of CMPT), not including CMPT 310 and MATH 310",
+        "(any 300-level course or a 300-level CMPT course), not including CMPT 310, or MATH 310",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert evaluate_ast(ast, {"MATH 310": "A"})["satisfied"] is False
+
+    # Should-Fix #1: any-dept slash + , COURSE and single-course comma-less cross-dept or
+    ast_any_slash = parse_prereq_to_ast(
+        "any 300-level course not including CMPT 310 / 315, STAT 151"
+    )
+    assert ast_any_slash == logic(
+        "AND",
+        level_check([], 300, 399, 1, "D", exclude=["CMPT 310", "CMPT 315"]),
+        course("STAT 151"),
+    )
+    assert evaluate_ast(ast_any_slash, {"MATH 301": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_any_slash, {"MATH 301": "A", "STAT 151": "A"})["satisfied"] is True
+
+    assert parse_prereq_to_ast(
+        "3 credits of ENGL not including ENGL 108 or STAT 151"
+    ) == logic(
+        "OR",
+        credit_check(3.0, ["ENGL"], exclude=["ENGL 108"]),
+        course("STAT 151"),
+    )
+    assert parse_prereq_to_ast(
+        "3 credits of ENGL not including ENGL 108 or (CMPT 101 and STAT 151)"
+    ) == logic(
+        "OR",
+        credit_check(3.0, ["ENGL"], exclude=["ENGL 108"]),
+        logic("AND", course("CMPT 101"), course("STAT 151")),
+    )
