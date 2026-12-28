@@ -59,11 +59,37 @@ def _normalize_exclusion_inner(inner: str) -> str:
         updated = next_updated
 
 
+OMITTED_COURSE_NUM_PATTERN = (
+    r"\d{3}(?![A-Za-z0-9]|\s*-?\s*(?i:level)\b|\s+(?i:credits?\b))"
+)
+OMITTED_COURSE_NUM_RE = re.compile(rf"^{OMITTED_COURSE_NUM_PATTERN}")
+EXCLUSION_PRE_EXPAND_LIST_RE = re.compile(
+    rf"^\s*{COURSE_CODE_PATTERN}"
+    rf"(?:\s*(?:,\s*(?i:and|or)\b|,|/|\b(?i:and|or)\b)\s*(?:{COURSE_CODE_PATTERN}|{OMITTED_COURSE_NUM_PATTERN}))*\s*\.?\s*$"
+)
+
+
+def _is_valid_pre_expand_exclusion_list(text: str) -> bool:
+    updated = text
+    while True:
+        next_updated = re.sub(
+            r"\(([^()]+)\)",
+            lambda m: m.group(1).strip()
+            if EXCLUSION_PRE_EXPAND_LIST_RE.fullmatch(m.group(1).strip())
+            else m.group(0),
+            updated,
+        )
+        if next_updated == updated:
+            return bool(EXCLUSION_PRE_EXPAND_LIST_RE.fullmatch(updated))
+        updated = next_updated
+
+
 def _is_valid_exclusion_course_list(text: str) -> bool:
     return bool(EXCLUSION_COURSE_LIST_RE.fullmatch(_normalize_exclusion_inner(text)))
 STANDALONE_PREREQ_START_RE = re.compile(
     r"^(?:(?:a|an|any|one|two|three|four|five|six|\d+(?:\.\d+)?)\s+(?:[1-9]00\b|credits?\b)"
-    r"|completion\s+of\b|minimum\s+(?:grades?\s+of|of)\b|at\s+least\s+)",
+    r"|completion\s+of\b|(?:a\s+)?minimum\s+(?:grades?(?:\s+of)?|of)\b"
+    r"|(?:a\s+)?grades?\s+of\b|(?:a\s+)?credit\s+in\b|(?:one|any|either)\s+of\b|at\s+least\s+)",
     re.IGNORECASE,
 )
 
@@ -337,8 +363,12 @@ def normalize_prereq_str(raw_txt: str) -> str:
     if not text or text.lower() == "n/a":
         return "N/A"
 
-    # Normalize symmetric 'and/or' to 'or' before chain/comma processing.
+    # Normalize symmetric 'and/or' to 'or' before exclusion/chain/comma processing.
     text = re.sub(r"\band\s*/\s*or\b", "or", text, flags=re.IGNORECASE)
+
+    # 0. Wrap unparenthesized exclusion clauses before chain/slash expansion so slashes
+    # and omitted-department 'and <num>' stay inside the exclusion.
+    text = _protect_exclusions(text)
 
     # 1. Forward-fill omitted department prefixes (e.g., "CMPT 101, 103, or 200", "MATH 114 / 115")
     dept_chain_pattern = (
@@ -383,9 +413,6 @@ def normalize_prereq_str(raw_txt: str) -> str:
     )
     while re.search(serial_or_pattern, text):
         text = re.sub(serial_or_pattern, r"\1 or ", text)
-
-    # 5a. Wrap unparenthesized exclusion clauses before quantifier grouping and comma->AND.
-    text = _protect_exclusions(text)
 
     # 5b. Preserve quantifier grouping ("one of", "any of", "either of", "either")
     text = _group_quantifiers(text)
@@ -642,11 +669,14 @@ def _protect_exclusions(text: str) -> str:
         kw = match.group(0)
         j = match.end()
         rel_depth = 0
-        seen_or = False
+        seen_list_conj = False
+        inner_paren_start = -1
         span_end = len(text)
         while j < len(text):
             ch = text[j]
             if ch == "(":
+                if rel_depth == 0:
+                    inner_paren_start = j
                 rel_depth += 1
                 j += 1
             elif ch == ")":
@@ -654,20 +684,58 @@ def _protect_exclusions(text: str) -> str:
                     span_end = j
                     break
                 rel_depth -= 1
+                if rel_depth == 0 and inner_paren_start != -1:
+                    inner_group = text[inner_paren_start + 1:j]
+                    if (
+                        (re.search(r"\bor\b", inner_group, re.IGNORECASE) or "/" in inner_group)
+                        and _is_valid_pre_expand_exclusion_list(text[match.end():j + 1].strip())
+                    ):
+                        seen_list_conj = True
+                    inner_paren_start = -1
                 j += 1
             elif rel_depth == 0:
                 if ch in ";.":
                     span_end = j
                     break
+                if ch == "/":
+                    if _is_valid_pre_expand_exclusion_list(text[match.end():j].strip()):
+                        seen_list_conj = True
+                    j += 1
+                    continue
                 if ch == ",":
-                    next_start = text[j + 1:].lstrip()
+                    so_far = text[match.end():j].strip()
+                    after_comma = text[j + 1:].lstrip()
+                    and_after_comma = re.match(r"^and\b\s*", after_comma, re.IGNORECASE)
+                    if and_after_comma:
+                        after_and = after_comma[and_after_comma.end():]
+                        if (
+                            _is_valid_pre_expand_exclusion_list(so_far)
+                            and OMITTED_COURSE_NUM_RE.match(after_and)
+                        ):
+                            j += 1
+                            continue
+                        span_end = j
+                        break
+                    or_after_comma = re.match(r"^or\b\s*", after_comma, re.IGNORECASE)
+                    if or_after_comma:
+                        after_or = after_comma[or_after_comma.end():]
+                        if (
+                            _is_valid_pre_expand_exclusion_list(so_far)
+                            and STANDALONE_PREREQ_START_RE.match(after_or)
+                        ):
+                            span_end = j
+                            break
+                        j += 1
+                        continue
                     if (
-                        seen_or
-                        and _is_valid_exclusion_course_list(text[match.end():j].strip())
+                        seen_list_conj
+                        and _is_valid_pre_expand_exclusion_list(so_far)
                         and (
-                            re.match(rf"^{COURSE_CODE_PATTERN}", next_start)
-                            or next_start.startswith("(")
-                            or AT_LEAST_N_PAREN_START_RE.match(next_start)
+                            re.match(rf"^{COURSE_CODE_PATTERN}", after_comma)
+                            or after_comma.startswith("(")
+                            or AT_LEAST_N_PREFIX_RE.match(after_comma)
+                            or QUANTIFIER_RE.match(after_comma)
+                            or STANDALONE_PREREQ_START_RE.match(after_comma)
                         )
                     ):
                         span_end = j
@@ -677,20 +745,29 @@ def _protect_exclusions(text: str) -> str:
                 if j == 0 or not text[j - 1].isalnum():
                     and_match = re.match(r"\band\b", text[j:], re.IGNORECASE)
                     if and_match:
+                        so_far_clean = text[match.end():j].rstrip().rstrip(",").strip()
+                        after_and = text[j + and_match.end():].lstrip()
+                        if (
+                            _is_valid_pre_expand_exclusion_list(so_far_clean)
+                            and OMITTED_COURSE_NUM_RE.match(after_and)
+                        ):
+                            seen_list_conj = True
+                            j += and_match.end()
+                            continue
                         span_end = j
                         break
                     or_match = re.match(r"\bor\b", text[j:], re.IGNORECASE)
                     if or_match:
-                        so_far = text[match.end():j].strip()
+                        so_far_clean = text[match.end():j].rstrip().rstrip(",").strip()
                         after_or = text[j + or_match.end():].lstrip()
                         if (
-                            _is_valid_exclusion_course_list(so_far)
+                            _is_valid_pre_expand_exclusion_list(so_far_clean)
                             and STANDALONE_PREREQ_START_RE.match(after_or)
                         ):
                             span_end = j
                             break
-                        if _is_valid_exclusion_course_list(so_far):
-                            seen_or = True
+                        if _is_valid_pre_expand_exclusion_list(so_far_clean):
+                            seen_list_conj = True
                         j += or_match.end()
                         continue
                 j += 1
@@ -1330,6 +1407,138 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
     }
 
 
+def _split_trailing_exclusions(expr: str) -> tuple[str, list[str], bool]:
+    """Peel trailing balanced parenthesized exclusion groups from the end of `expr`."""
+    s = expr.strip()
+    if s.endswith("."):
+        s = s[:-1].rstrip()
+    groups: list[str] = []
+    had_comma = False
+    while s.endswith(")"):
+        depth = 0
+        open_idx = -1
+        for idx in range(len(s) - 1, -1, -1):
+            ch = s[idx]
+            if ch == ")":
+                depth += 1
+            elif ch == "(":
+                depth -= 1
+                if depth == 0:
+                    open_idx = idx
+                    break
+        if open_idx <= 0:
+            break
+        candidate = s[open_idx:]
+        if not PAREN_EXCLUSION_START_RE.match(candidate):
+            break
+        groups.append(candidate)
+        prefix = s[:open_idx].rstrip()
+        if prefix.endswith(","):
+            had_comma = True
+            prefix = prefix[:-1].rstrip()
+        s = prefix
+    if not groups:
+        return expr, [], False
+    groups.reverse()
+    return s, groups, had_comma
+
+
+def _extract_codes_from_exclusion_groups(groups: list[str]) -> list[str] | None:
+    res = _extract_exclusions(" ".join(groups))
+    if res is None:
+        return None
+    codes, remainder = res
+    if remainder or not codes:
+        return None
+    return codes
+
+
+def _collect_wildcard_nodes(node: dict) -> list[dict]:
+    if node.get("node_type") in {"LEVEL_CHECK", "CREDIT_CHECK"}:
+        return [node]
+    wildcards: list[dict] = []
+    for child in node.get("children", []):
+        wildcards.extend(_collect_wildcard_nodes(child))
+    return wildcards
+
+
+def _collect_course_check_codes(node: dict) -> set[str]:
+    if node.get("node_type") == "COURSE_CHECK":
+        return {node["course_code"]}
+    codes: set[str] = set()
+    for child in node.get("children", []):
+        codes.update(_collect_course_check_codes(child))
+    return codes
+
+
+def _apply_exclusions_to_wildcards(wildcards: list[dict], codes: list[str]) -> None:
+    for code in codes:
+        dept = code.split()[0]
+        targets = [w for w in wildcards if not w["departments"] or dept in w["departments"]]
+        if not targets:
+            targets = wildcards
+        for target in targets:
+            target["exclude"] = _dedupe_preserve_order(target.get("exclude", []) + [code])
+
+
+def _parse_branches_with_trailing_exclusion(
+    expr: str,
+    op: str,
+    parts: list[str],
+    current_grade: str,
+    ambiguous_state: dict | None,
+) -> dict:
+    last_body, excl_groups, had_comma = _split_trailing_exclusions(parts[-1])
+    if not excl_groups:
+        return _make_logic_node(
+            op,
+            [
+                _parse_expr(p, current_grade, ambiguous_state=ambiguous_state)
+                for p in parts
+            ],
+        )
+
+    earlier_nodes = [
+        _parse_expr(p, current_grade, ambiguous_state=ambiguous_state)
+        for p in parts[:-1]
+    ]
+    last_body_node = _parse_expr(
+        last_body, current_grade, ambiguous_state=ambiguous_state
+    )
+    earlier_wildcards = [w for n in earlier_nodes for w in _collect_wildcard_nodes(n)]
+    last_wildcards = _collect_wildcard_nodes(last_body_node)
+    excl_codes = _extract_codes_from_exclusion_groups(excl_groups)
+
+    if excl_codes is None:
+        if earlier_wildcards or had_comma or not last_wildcards:
+            return make_course_node(expr)
+        return _make_logic_node(
+            op,
+            earlier_nodes
+            + [_parse_expr(parts[-1], current_grade, ambiguous_state=ambiguous_state)],
+        )
+
+    all_course_codes = set().union(
+        *(_collect_course_check_codes(n) for n in earlier_nodes + [last_body_node])
+    )
+    if any(c in all_course_codes for c in excl_codes):
+        return make_course_node(expr)
+
+    if earlier_wildcards:
+        _apply_exclusions_to_wildcards(earlier_wildcards + last_wildcards, excl_codes)
+        return _make_logic_node(op, earlier_nodes + [last_body_node])
+    if last_wildcards:
+        _apply_exclusions_to_wildcards(last_wildcards, excl_codes)
+        return _make_logic_node(op, earlier_nodes + [last_body_node])
+    if last_body_node.get("node_type") == "COURSE_CHECK":
+        return make_course_node(expr)
+    return _make_logic_node(
+        op,
+        earlier_nodes
+        + [_parse_expr(parts[-1], current_grade, ambiguous_state=ambiguous_state)],
+    )
+
+
 def _parse_expr(
     expr: str, inherited_grade: str = "D", ambiguous_state: dict | None = None
 ) -> dict:
@@ -1360,14 +1569,8 @@ def _parse_expr(
                 scope_grade, stripped_first = _strip_leading_grade_scope(or_branches[0])
                 current_grade = scope_grade or inherited_grade
                 branches = [stripped_first] + or_branches[1:]
-                return _make_logic_node(
-                    "OR",
-                    [
-                        _parse_expr(
-                            branch, current_grade, ambiguous_state=ambiguous_state
-                        )
-                        for branch in branches
-                    ],
+                return _parse_branches_with_trailing_exclusion(
+                    expr, "OR", branches, current_grade, ambiguous_state
                 )
 
         if has_semi_or and not has_semi_and:
@@ -1377,12 +1580,8 @@ def _parse_expr(
                 re.sub(r"^\s*or\b\s*", "", part, flags=re.IGNORECASE)
                 for part in later_parts
             ]
-            return _make_logic_node(
-                "OR",
-                [
-                    _parse_expr(branch, current_grade, ambiguous_state=ambiguous_state)
-                    for branch in cleaned_branches
-                ],
+            return _parse_branches_with_trailing_exclusion(
+                expr, "OR", cleaned_branches, current_grade, ambiguous_state
             )
 
         scope_grade, stripped_first = _strip_leading_grade_scope(semi_parts[0])
@@ -1391,12 +1590,8 @@ def _parse_expr(
             re.sub(r"^\s*and\b\s*", "", part, flags=re.IGNORECASE)
             for part in later_parts
         ]
-        return _make_logic_node(
-            "AND",
-            [
-                _parse_expr(clause, current_grade, ambiguous_state=ambiguous_state)
-                for clause in clauses
-            ],
+        return _parse_branches_with_trailing_exclusion(
+            expr, "AND", clauses, current_grade, ambiguous_state
         )
 
     # 2. Extract leading grade scope and unwrap any newly exposed outer parentheses.
@@ -1417,6 +1612,28 @@ def _parse_expr(
     if _strip_leading_grade_scope(expr)[0] is None and UNPARSED_LEADING_GRADE_RE.match(expr):
         return make_course_node(expr)
 
+    # Apply trailing exclusions across parenthesized multi-branch groups.
+    trail_body, trail_groups, _ = _split_trailing_exclusions(expr)
+    if trail_groups and _unwrap_expr(trail_body) != trail_body.strip():
+        unwrapped_body = _unwrap_expr(trail_body)
+        if (
+            len(split_at_top_level(unwrapped_body, r";")) > 1
+            or len(split_at_top_level(unwrapped_body, TOP_LEVEL_OR_RE)) > 1
+            or len(split_at_top_level(unwrapped_body, r"\band\b")) > 1
+        ):
+            excl_codes = _extract_codes_from_exclusion_groups(trail_groups)
+            if excl_codes is None:
+                return make_course_node(expr)
+            inner_ast = _parse_expr(
+                unwrapped_body, current_grade, ambiguous_state=ambiguous_state
+            )
+            wildcards = _collect_wildcard_nodes(inner_ast)
+            course_codes = _collect_course_check_codes(inner_ast)
+            if not wildcards or any(c in course_codes for c in excl_codes):
+                return make_course_node(expr)
+            _apply_exclusions_to_wildcards(wildcards, excl_codes)
+            return inner_ast
+
     # 3. Lowest precedence binary operator: OR
     or_parts = split_at_top_level(expr, TOP_LEVEL_OR_RE)
     if len(or_parts) > 1:
@@ -1425,23 +1642,15 @@ def _parse_expr(
             for p in or_parts
         ):
             ambiguous_state["found"] = True
-        return _make_logic_node(
-            "OR",
-            [
-                _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
-                for part in or_parts
-            ],
+        return _parse_branches_with_trailing_exclusion(
+            expr, "OR", or_parts, current_grade, ambiguous_state
         )
 
     # 4. Higher precedence binary operator: AND
     and_parts = split_at_top_level(expr, r"\band\b")
     if len(and_parts) > 1:
-        return _make_logic_node(
-            "AND",
-            [
-                _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
-                for part in and_parts
-            ],
+        return _parse_branches_with_trailing_exclusion(
+            expr, "AND", and_parts, current_grade, ambiguous_state
         )
 
     # 5. Leaf node: AT_LEAST_N, single COURSE_CHECK, CREDIT_CHECK, LEVEL_CHECK, or fallback MANUAL_APPROVAL
