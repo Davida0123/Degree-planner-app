@@ -2218,3 +2218,132 @@ def test_at_least_n_inner_grade_exclusion_plus_gpa_and_phrasing():
         warnings_out=semi_tail_warnings,
     )
     assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in semi_tail_warnings)
+
+
+def test_case_b_multi_dept_exclusions_grade_propagation_and_level_chains():
+    # Must-Fix #3a: trailing ";" on and_subs[0] in mixed "; or" + "; and" / bare ";"
+    for raw in [
+        "a 300-level CMPT course; or a 300-level MATH course, not including CMPT 310; and STAT 151",
+        "a 300-level CMPT course; or a 300-level MATH course, not including CMPT 310; STAT 151",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert evaluate_ast(ast, {"CMPT 310": "A"})["satisfied"] is False
+        assert evaluate_ast(ast, {"CMPT 305": "A"})["satisfied"] is True
+
+    ast_3a_manual = parse_prereq_to_ast(
+        "a 300-level CMPT course; or a 300-level MATH course, not including topics courses; and STAT 151"
+    )
+    assert ast_3a_manual["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_3a_manual, {"CMPT 399": "A"})["satisfied"] is False
+
+    # Must-Fix #3b: exclusions on and_subs[1:-1] propagate to earlier wildcards or fail closed
+    ast_3b = parse_prereq_to_ast(
+        "a 300-level CMPT course or STAT 151 and a 300-level MATH course, not including CMPT 310, and STAT 252"
+    )
+    assert evaluate_ast(ast_3b, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_3b, {"CMPT 305": "A"})["satisfied"] is True
+
+    ast_3b_manual = parse_prereq_to_ast(
+        "a 300-level CMPT course or STAT 151 and a 300-level MATH course, not including topics courses, and STAT 252"
+    )
+    assert ast_3b_manual["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_3b_manual, {"CMPT 399": "A"})["satisfied"] is False
+
+    # Must-Fix #3c: Case B pure non-wildcard branches (incl. declined AT_LEAST_N) fail closed
+    for raw in [
+        "CMPT 200 or CMPT 201, not including CMPT 310, and STAT 151",
+        "CMPT 200 or at least 2 of (CMPT 201 or CMPT 204 or CMPT 205), not including CMPT 310, and STAT 151",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, {"CMPT 200": "A"})["satisfied"] is False
+
+    # Must-Fix #3d: Case B preserves sub0_body leading grade on and_subs[1:]
+    ast_3d = parse_prereq_to_ast(
+        "a 300-level MATH course or a minimum grade of B in a 300-level CMPT course, not including CMPT 310, and STAT 151"
+    )
+    assert evaluate_ast(ast_3d, {"CMPT 310": "B", "STAT 151": "B"})["satisfied"] is False
+    assert evaluate_ast(ast_3d, {"CMPT 305": "B", "STAT 151": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_3d, {"CMPT 305": "B", "STAT 151": "B"})["satisfied"] is True
+
+    # Must-Fix #4: multi-dept and any-dept "and" exclusions keep excluded courses excluded
+    ast_4_level = parse_prereq_to_ast(
+        "a 300-level CMPT or MATH course not including CMPT 310 and MATH 310"
+    )
+    assert ast_4_level == level_check(
+        ["CMPT", "MATH"], 300, 399, 1, "D", exclude=["CMPT 310", "MATH 310"]
+    )
+    assert evaluate_ast(ast_4_level, {"MATH 310": "A"})["satisfied"] is False
+
+    ast_4_credit = parse_prereq_to_ast(
+        "3 credits of ANTH or SOCI not including ANTH 101 and SOCI 100"
+    )
+    assert ast_4_credit == credit_check(
+        3.0, ["ANTH", "SOCI"], exclude=["ANTH 101", "SOCI 100"]
+    )
+    assert evaluate_ast(ast_4_credit, {"SOCI 100": "A"})["satisfied"] is False
+
+    ast_4_one_of = parse_prereq_to_ast(
+        "One of a 300-level CMPT course or a 300-level MATH course, not including CMPT 310 and MATH 310"
+    )
+    assert evaluate_ast(ast_4_one_of, {"MATH 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_4_one_of, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_4_one_of, {"MATH 305": "A"})["satisfied"] is True
+
+    ast_4_any = parse_prereq_to_ast(
+        "any 300-level course not including CMPT 310 and MATH 310"
+    )
+    assert ast_4_any == level_check(
+        [], 300, 399, 1, "D", exclude=["CMPT 310", "MATH 310"]
+    )
+    assert evaluate_ast(ast_4_any, {"MATH 310": "A"})["satisfied"] is False
+
+    ast_4_third_req = parse_prereq_to_ast(
+        "a 300-level CMPT or MATH course not including CMPT 310 and MATH 310 and STAT 151"
+    )
+    assert ast_4_third_req == logic(
+        "AND",
+        level_check(["CMPT", "MATH"], 300, 399, 1, "D", exclude=["CMPT 310", "MATH 310"]),
+        course("STAT 151"),
+    )
+
+    # Must-Fix #5: multi-AND sibling grade propagation and synthetic slash parens
+    ast_5_msys = parse_prereq_to_ast(
+        "MSYS 200 and minimum grade of C- in ACCT 222 and ACCT 223 or ACCT 322."
+    )
+    assert evaluate_ast(ast_5_msys, {"ACCT 322": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_5_msys, {"ACCT 322": "C-"})["satisfied"] is True
+
+    ast_5_slash_or = parse_prereq_to_ast(
+        "CMPT 101 or a minimum grade of B in CMPT 103 / CMPT 200 or STAT 151"
+    )
+    assert evaluate_ast(ast_5_slash_or, {"STAT 151": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_5_slash_or, {"STAT 151": "B"})["satisfied"] is True
+
+    ast_5_slash_and = parse_prereq_to_ast(
+        "CMPT 100 and a minimum grade of C- in CMPT 101 / CMPT 103 and STAT 151"
+    )
+    assert evaluate_ast(
+        ast_5_slash_and, {"CMPT 100": "D", "CMPT 101": "C-", "STAT 151": "D"}
+    )["satisfied"] is False
+    assert evaluate_ast(
+        ast_5_slash_and, {"CMPT 100": "D", "CMPT 101": "C-", "STAT 151": "C-"}
+    )["satisfied"] is True
+
+    # Explicit user parens around a slash pair must NOT leak grade scope to siblings
+    ast_5_user_parens = parse_prereq_to_ast(
+        "CMPT 101 and a minimum grade of C- in (CMPT 103 / CMPT 200) and STAT 151"
+    )
+    assert evaluate_ast(
+        ast_5_user_parens, {"CMPT 101": "D", "CMPT 103": "C-", "STAT 151": "D"}
+    )["satisfied"] is True
+
+    # Should-Fix #1: expand_chain must not prepend dept to numbers starting a level chain/range
+    for raw in [
+        "CMPT 200 or 300 or 400-level MATH course",
+        "CMPT 200 or 300-400 level MATH course",
+        "CMPT 200 or 300- or 400-level MATH course",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert evaluate_ast(ast, {"CMPT 300": "A"})["satisfied"] is False
+        assert "CMPT 300" not in json.dumps(ast)
