@@ -140,6 +140,7 @@ _SPACED_SIGN_GRADE = r"(?:[A-Za-z][+-]{1,2}|[A-F]\s+[+-]{1,2})"
 _WORD_SIGN_GRADE = r"[A-F](?:\s*-\s*|\s+)(?i:plus|minus)"
 _PCT_GRADE = r"\d+(?:\.\d+)?(?:\s*%|\s+(?i:percent|per\s+cent))"
 _GPA_GRADE = r"\d+(?:\.\d+)?\s+(?i:gpa|cgpa)"
+_NUM_GRADE = r"\d+(?:\.\d+)?"
 _PAREN_QUAL = r"(?:\s*\([^()]{1,30}\))?"
 _POST_GRADE_WORD = r"(?i:plus|minimum|min|average|avg|overall|final|passing|standing|grade|score)"
 _POST_GRADE_QUAL = rf"(?:\s+{_POST_GRADE_WORD}){{0,2}}"
@@ -149,7 +150,7 @@ _UNPARSED_GRADE_COMP = (
 )
 _UNPARSED_GRADE_TAIL = (
     rf"(?:{_POST_GRADE_QUAL}{_PAREN_QUAL}"
-    rf"(?:\s+{_UNPARSED_GRADE_COMP})?{_POST_GRADE_QUAL}{_PAREN_QUAL})"
+    rf"(?:\s+{_UNPARSED_GRADE_COMP}{_PAREN_QUAL}){{0,2}}{_POST_GRADE_QUAL}{_PAREN_QUAL})"
 )
 _TIER1_GRADE_TOK = (
     r"(?:\([^()]{1,30}\)|(?!\b(?i:in|for|credits?|courses?|level)\b)[^\s;,()]+)"
@@ -158,7 +159,7 @@ _UNPARSED_GRADE_CORE = (
     rf"(?:(?:(?i:a)\s+)?(?:(?i:minimum\s+(?:grades?|gpa|cgpa|average|score)(?:\s+of)?|(?:grades?|gpa|cgpa|average|score)\s+of\s+at\s+least|(?:grades?|gpa|cgpa|average|score)(?:\s+of)?))\s+"
     rf"{_TIER1_GRADE_TOK}(?:\s+{_TIER1_GRADE_TOK}){{0,7}}"
     rf"|(?:(?i:a)\s+)?(?:(?i:at\s+least(?:\s+a)?|minimum(?:\s+of(?:\s+a)?)?))\s+"
-    rf"(?:{_SPACED_SIGN_GRADE}|{_WORD_SIGN_GRADE}|{_PCT_GRADE}|{_GPA_GRADE}|(?:CR|[A-F][+-]?)){_UNPARSED_GRADE_TAIL}"
+    rf"(?:{_SPACED_SIGN_GRADE}|{_WORD_SIGN_GRADE}|{_PCT_GRADE}|{_GPA_GRADE}|{_NUM_GRADE}|(?:CR|[A-F][+-]?)){_UNPARSED_GRADE_TAIL}"
     rf"|(?:(?i:a)\s+)?(?:{_SPACED_SIGN_GRADE}|{_WORD_SIGN_GRADE}|{_PCT_GRADE}|{_GPA_GRADE}|(?:CR|[A-F][+-]?)){_UNPARSED_GRADE_TAIL})"
     r"\s+(?i:in|for)\s+"
 )
@@ -475,7 +476,8 @@ def _group_quantifiers(text: str, *, mark_synthetic: bool = False) -> str:
 
 _LEVEL_CHAIN_FOLLOW_PATTERN = (
     r"(?:(?:\s*[/-]\s*[1-9]00)*\s*-?\s*(?i:level)\b"
-    r"|\s*-?(?:\s*(?:,\s*(?i:and|or)\b|,|\b(?i:or)\b)\s*[1-9]00)+\s*(?:[/-]\s*[1-9]00)*\s*-?\s*(?i:level)\b)"
+    r"|\s*-?(?:\s*(?:,\s*(?i:and|or)\b|,|\b(?i:and|or)\b)\s*[1-9]00)+\s*(?:[/-]\s*[1-9]00)*\s*-?\s*(?i:level)\b"
+    r"|\s+(?i:credits?\b))"
 )
 
 
@@ -1291,7 +1293,13 @@ def _protect_unparsed_grade_clauses(text: str) -> str:
         trailing_ws = raw_span[len(raw_span) - trailing_ws_len:] if trailing_ws_len else ""
         trimmed = raw_span.strip()
         if trimmed:
-            out.append(f"({trimmed}){trailing_ws}")
+            if text[:wrap_start].rstrip().endswith(";") and any(
+                re.match(r"^\s*or\b", s, re.IGNORECASE)
+                for s in split_at_top_level(trimmed, r";")[1:]
+            ):
+                out.append(f"or ({trimmed}){trailing_ws}")
+            else:
+                out.append(f"({trimmed}){trailing_ws}")
         else:
             out.append(raw_span)
         i = span_end
@@ -1622,7 +1630,8 @@ def _preprocess_for_ast(text: str) -> str:
         cleaned = text
     cleaned = re.sub(
         r"(?:\s*,\s*\b(?i:plus)\b\s+"
-        r"|(?<!\b[A-F])(?<!%)\s+\b(?i:plus)\b\s+(?!(?i:in|for|(?:minimum|average)\s+(?:in|for)|or\s+(?:better|higher|above|greater|equivalent))\b))",
+        r"|(?<!\b[A-F])(?<!%)(?<!\b(?i:percent))(?<!\b(?i:cent))(?<!\b(?i:gpa))(?<!\b(?i:cgpa))\s+\b(?i:plus)\b\s+"
+        r"(?!(?i:in|for|(?:minimum|average)\s+(?:in|for)|or\s+(?:better|higher|above|greater|equivalent))\b))",
         " and ",
         cleaned,
     )

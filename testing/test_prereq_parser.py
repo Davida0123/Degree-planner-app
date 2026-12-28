@@ -2781,3 +2781,38 @@ def test_recursive_leading_grade_exclusions_cr_downgrade_and_duplicate_at_least_
     hand_dup = at_least_n(2, course("CMPT 101"), course("CMPT 101"), course("CMPT 103"))
     assert evaluate_ast(hand_dup, {"CMPT 101": "A"})["satisfied"] is False
     assert evaluate_ast(hand_dup, {"CMPT 101": "A", "CMPT 103": "A"})["satisfied"] is True
+
+
+def test_stacked_numeric_leading_grades_semi_one_of_and_and_level_credit_chains():
+    # Must-Fix #5: stacked comparators, percent plus (, and bare numeric minimum/at least
+    for raw in [
+        "C- or better or equivalent in CMPT 101 or CMPT 103",
+        "70% or higher or equivalent in CMPT 101 or CMPT 103",
+        "70 percent plus (or higher) in CMPT 101 or CMPT 103",
+        "Minimum of 70 in CMPT 101 or CMPT 103",
+        "Minimum of 2.0 in CMPT 101 or CMPT 103",
+        "At least 70 in CMPT 101 or CMPT 103",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, {"CMPT 103": "D"})["satisfied"] is False
+
+    # Must-Fix #6: uncomma'd "and" level chain must not fabricate CMPT 300
+    ast_and_lvl = parse_prereq_to_ast("CMPT 200 or 300 and 400-level MATH course")
+    assert "CMPT 300" not in json.dumps(ast_and_lvl)
+    assert evaluate_ast(ast_and_lvl, {"CMPT 300": "A", "MATH 401": "A"})["satisfied"] is False
+
+    # Should-Fix #3: semicolon "One of" with middle unparsed leading grade stays OR
+    ast_semi_mid_unparsed = parse_prereq_to_ast(
+        "One of the following: CMPT 101; 70% in CMPT 103; or CMPT 200."
+    )
+    assert ast_semi_mid_unparsed == logic(
+        "OR", course("CMPT 101"), manual("70% in CMPT 103; or CMPT 200")
+    )
+    assert evaluate_ast(ast_semi_mid_unparsed, {"CMPT 101": "A"})["satisfied"] is True
+    assert evaluate_ast(ast_semi_mid_unparsed, {"CMPT 200": "D"})["satisfied"] is False
+
+    # Should-Fix #4: 3-digit credit count after course code is not prefixed with dept
+    ast_credit_num = parse_prereq_to_ast("CMPT 200 and 105 credits")
+    assert ast_credit_num == logic("AND", course("CMPT 200"), credit_check(105.0, []))
+    assert "CMPT 105" not in json.dumps(ast_credit_num)
