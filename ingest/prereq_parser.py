@@ -938,6 +938,75 @@ def _protect_unparsed_grade_clauses(text: str) -> str:
     return "".join(out)
 
 
+def _semi_tail_has_parseable_or(semi_text: str) -> bool:
+    """Return True if a tail starting at ';' contains a parseable '; or' alternative."""
+    s = semi_text.lstrip()
+    if not s.startswith(";"):
+        return False
+    k = 1
+    rel_depth = 0
+    seg_start = 1
+    segments: list[str] = []
+    while k < len(s):
+        ch = s[k]
+        if ch == "(":
+            rel_depth += 1
+        elif ch == ")":
+            if rel_depth == 0:
+                break
+            rel_depth -= 1
+        elif rel_depth == 0:
+            if ch == ".":
+                break
+            if ch == ";":
+                segments.append(s[seg_start:k].strip())
+                if re.match(r"^\s*and\b", s[k + 1:], re.IGNORECASE):
+                    seg_start = k
+                    break
+                seg_start = k + 1
+        k += 1
+    if seg_start < k:
+        tail = s[seg_start:k].strip()
+        if tail:
+            segments.append(tail)
+    for idx, seg in enumerate(segments):
+        if re.match(r"^or\b", seg, re.IGNORECASE):
+            if _has_parseable_rule(seg) or any(
+                _has_parseable_rule(prev) for prev in segments[:idx]
+            ):
+                return True
+    return False
+
+
+def _comma_tail_continues_list(comma_text: str, *, at_exact_count: bool) -> bool:
+    """Return True if a comma after an 'or' inside an N-of-M list introduces another option."""
+    s = comma_text.lstrip()
+    if not s.startswith(","):
+        return False
+    k = 1
+    rel_depth = 0
+    while k < len(s):
+        ch = s[k]
+        if ch == "(":
+            rel_depth += 1
+        elif ch == ")":
+            if rel_depth == 0:
+                break
+            rel_depth -= 1
+        elif rel_depth == 0 and ch in ".;":
+            break
+        k += 1
+    clause = s[1:k].strip()
+    if not clause:
+        return False
+    or_segs = split_at_top_level(clause, TOP_LEVEL_OR_RE)
+    if len(or_segs) > 1 and any(_has_parseable_rule(seg) for seg in or_segs[1:]):
+        return True
+    if at_exact_count and (clause.startswith("(") or _has_parseable_rule(clause)):
+        return True
+    return False
+
+
 def _is_declined_at_least_n(expr: str) -> bool:
     if not AT_LEAST_N_PREFIX_RE.match(expr):
         return False
@@ -959,7 +1028,9 @@ def _is_declined_at_least_n(expr: str) -> bool:
     if close_idx == -1:
         return True
     after = expr[close_idx + 1:].strip()
-    if not after or after == "." or re.match(r"^(?:and\b|;\s*(?!or\b))", after, re.IGNORECASE):
+    if not after or after == "." or re.match(r"^(?:and\b|;\s*and\b)", after, re.IGNORECASE):
+        return False
+    if re.match(r"^;\s*or\b", after, re.IGNORECASE) and not _semi_tail_has_parseable_or(after):
         return False
     return True
 
@@ -999,9 +1070,17 @@ def _group_at_least_n_with_protection(text: str) -> tuple[str, list[tuple[str, s
                             break
                 if close_idx != -1:
                     after_close = text[close_idx + 1:]
-                    if re.match(
-                        r"^\s*(?:$|[.;)]|\band\b)", after_close, re.IGNORECASE
-                    ) and not re.match(r"^\s*;\s*or\b", after_close, re.IGNORECASE):
+                    clean_after_paren = bool(
+                        re.match(
+                            r"^\s*(?:$|[.)]|\band\b|;\s*and\b)",
+                            after_close,
+                            re.IGNORECASE,
+                        )
+                    ) or (
+                        bool(re.match(r"^\s*;\s*or\b", after_close, re.IGNORECASE))
+                        and not _semi_tail_has_parseable_or(after_close.lstrip())
+                    )
+                    if clean_after_paren:
                         out.append(text[i : close_idx + 1])
                         i = close_idx + 1
                         continue
@@ -1042,17 +1121,37 @@ def _group_at_least_n_with_protection(text: str) -> tuple[str, list[tuple[str, s
                     seen_or = True
                 pos = next_start
 
+            rem_stripped = text[end_pos:].lstrip()
+            if rem_stripped.startswith(";"):
+                semi_safe = bool(re.match(r"^;\s*and\b", rem_stripped, re.IGNORECASE)) or (
+                    seen_or
+                    and not _semi_tail_has_parseable_or(rem_stripped)
+                    and (
+                        bool(re.match(r"^;\s*or\b", rem_stripped, re.IGNORECASE))
+                        or len(items) > count
+                    )
+                )
+                if not semi_safe:
+                    rejected_continuation = True
+            if seen_or and rem_stripped.startswith(","):
+                if _comma_tail_continues_list(
+                    rem_stripped, at_exact_count=(len(items) == count)
+                ):
+                    rejected_continuation = True
+
             clean_end = bool(
                 re.match(r"^\s*(?:$|[.;),]|and\b)", text[end_pos:], re.IGNORECASE)
             )
             and_follow = re.match(r"^\s*(?:,\s*)?\band\b\s*", text[end_pos:], re.IGNORECASE)
             after_and = text[end_pos + and_follow.end():].lstrip() if and_follow else ""
-            and_option_follows = bool(
+            and_ambiguous = bool(
                 and_follow
                 and (
                     item_re.match(after_and)
-                    or after_and.startswith("(")
-                    or _has_parseable_rule(after_and)
+                    or (
+                        len(items) == count
+                        and (after_and.startswith("(") or _has_parseable_rule(after_and))
+                    )
                 )
             )
             accepted = (
@@ -1060,7 +1159,7 @@ def _group_at_least_n_with_protection(text: str) -> tuple[str, list[tuple[str, s
                 and clean_end
                 and len(items) >= 2
                 and len(items) >= count
-                and not (not seen_or and len(items) == count and and_option_follows)
+                and not (not seen_or and and_ambiguous)
             )
 
         if accepted:
@@ -1208,7 +1307,11 @@ def _parse_at_least_n(
     if len(parts) < 2 or count > len(parts):
         return None
     if ambiguous_state is not None and any(
-        _has_parseable_rule(p) and len(split_at_top_level(p, r"\band\b")) > 1
+        _has_parseable_rule(p)
+        and (
+            len(split_at_top_level(p, r"\band\b")) > 1
+            or len(split_at_top_level(p, r";")) > 1
+        )
         for p in parts
     ):
         ambiguous_state["found"] = True

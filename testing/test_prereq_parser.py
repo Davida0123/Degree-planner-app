@@ -1841,3 +1841,67 @@ def test_soft_hyphen_overrides_semicolon_one_of_and_ambiguity_edges():
         warnings_out=aln_clear_warnings,
     )
     assert [w for w in aln_clear_warnings if w["kind"] == "AMBIGUOUS_PRECEDENCE"] == []
+
+
+def test_at_least_n_semicolon_or_post_or_comma_and_comma_and_leaks():
+    for raw, probe in [
+        ("At least 2 of CMPT 101 / 103; CMPT 200; or STAT 151", {"STAT 151": "A"}),
+        ("Two of CMPT 101, CMPT 103; or CMPT 200", {"CMPT 200": "A"}),
+        ("Two of CMPT 101, CMPT 103; CMPT 200; or STAT 151", {"STAT 151": "A"}),
+        ("Two of CMPT 101, CMPT 103; or a 200-level MATH course", {"MATH 200": "A"}),
+        ("Two of CMPT 101, CMPT 103, or CMPT 200; or STAT 151", {"STAT 151": "A"}),
+        ("Two of CMPT 101 or CMPT 103, MATH 114 / 115, or STAT 151", {"STAT 151": "A"}),
+        ("Two of CMPT 101 and/or CMPT 103, MATH 114 / 115, or STAT 151", {"STAT 151": "A"}),
+        ("Two of CMPT 101 or CMPT 103, a 200-level MATH course, or STAT 151", {"STAT 151": "A"}),
+        (
+            "Two of CMPT 101, CMPT 103, CMPT 200, and CMPT 201",
+            {"CMPT 101": "A", "CMPT 103": "A", "CMPT 201": "A"},
+        ),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert "__DECLINED_AT_LEAST_" not in json.dumps(ast)
+        assert evaluate_ast(ast, probe)["satisfied"] is False
+
+    for raw, req_course, probe in [
+        ("CMPT 200 and at least 2 of CMPT 101 / 103; CMPT 201; or STAT 151", "CMPT 200", {"STAT 151": "A"}),
+        (
+            "CMPT 200 and two of CMPT 101 or CMPT 103, MATH 114 / 115, or STAT 151",
+            "CMPT 200",
+            {"STAT 151": "A"},
+        ),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "AND"
+        assert ast["children"][0] == course(req_course)
+        assert ast["children"][1]["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, probe)["satisfied"] is False
+
+    # Preserve PSYC 475: '; or consent of the department.' is not a parseable OR option.
+    ast_psyc_475 = parse_prereq_to_ast(
+        "Minimum grades of C- in PSYC 212 and PSYC 275 and in two of "
+        "PSYC 358, PSYC 367, PSYC 375, or PSYC 377; or consent of the department."
+    )
+    assert ast_psyc_475 == logic(
+        "OR",
+        logic(
+            "AND",
+            course("PSYC 212", "C-"),
+            course("PSYC 275", "C-"),
+            at_least_n(
+                2,
+                course("PSYC 358", "C-"),
+                course("PSYC 367", "C-"),
+                course("PSYC 375", "C-"),
+                course("PSYC 377", "C-"),
+            ),
+        ),
+        manual("consent of the department."),
+    )
+
+    semi_aln_warnings = []
+    parse_prereq_to_ast(
+        "at least 2 of (CMPT 101; CMPT 103 or MATH 114 or STAT 151)",
+        warnings_out=semi_aln_warnings,
+    )
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in semi_aln_warnings)
