@@ -43,8 +43,17 @@ PAREN_EXCL_OPEN_RE = re.compile(
     rf",?\s*\(\s*{EXCLUSION_KEYWORD_PATTERN}\b", re.IGNORECASE
 )
 UNPAREN_EXCL_RE = re.compile(
-    rf",?\s*\b{EXCLUSION_KEYWORD_PATTERN}\s+([^.;)]+)", re.IGNORECASE
+    rf",?\s*\b{EXCLUSION_KEYWORD_PATTERN}\s+((?:[^.;)]|\.(?=\d))+)", re.IGNORECASE
 )
+
+
+def _is_sentence_period(text: str, idx: int) -> bool:
+    """Return True if `text[idx]` is a sentence-ending period (not a decimal point like 3.0 or .5)."""
+    if idx < 0 or idx >= len(text) or text[idx] != ".":
+        return False
+    if idx + 1 < len(text) and text[idx + 1].isdigit():
+        return False
+    return True
 
 
 def _normalize_exclusion_inner(inner: str) -> str:
@@ -127,15 +136,20 @@ LEADING_GRADE_SHORT_RE = re.compile(
     + r"\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
 )
 _SPACED_SIGN_GRADE = r"(?:[A-Za-z][+-]{1,2}|[A-F]\s+[+-]{1,2})"
-_WORD_SIGN_GRADE = r"[A-F]\s+(?i:plus|minus)"
+_WORD_SIGN_GRADE = r"[A-F](?:\s*-\s*|\s+)(?i:plus|minus)"
 _PCT_GRADE = r"\d+(?:\.\d+)?(?:\s*%|\s+(?i:percent|per\s+cent))"
 _GPA_GRADE = r"\d+(?:\.\d+)?\s+(?i:gpa|cgpa)"
 _PAREN_QUAL = r"(?:\s*\([^()]{1,30}\))?"
+_POST_GRADE_WORD = r"(?i:plus|minimum|min|average|avg|overall|final|passing|standing|grade|score)"
+_POST_GRADE_QUAL = rf"(?:\s+{_POST_GRADE_WORD}){{0,2}}"
 _UNPARSED_GRADE_COMP = (
     r"(?i:or\s+(?:better|higher|above|greater|equivalent|more|passing|comparable)"
     r"(?:\s+(?:grade|standing|score|mark))?)"
 )
-_UNPARSED_GRADE_TAIL = rf"(?:{_PAREN_QUAL}(?:\s+{_UNPARSED_GRADE_COMP})?{_PAREN_QUAL})"
+_UNPARSED_GRADE_TAIL = (
+    rf"(?:{_POST_GRADE_QUAL}{_PAREN_QUAL}"
+    rf"(?:\s+{_UNPARSED_GRADE_COMP})?{_POST_GRADE_QUAL}{_PAREN_QUAL})"
+)
 _TIER1_GRADE_TOK = (
     r"(?:\([^()]{1,30}\)|(?!\b(?i:in|for|credits?|courses?|level)\b)[^\s;,()]+)"
 )
@@ -324,7 +338,7 @@ def _has_upcoming_semi_or(
                 break
             rel_depth -= 1
         elif rel_depth == 0:
-            if ch == ".":
+            if _is_sentence_period(text, k):
                 break
             if ch == ";":
                 segments.append(text[seg_start:k].strip())
@@ -449,8 +463,8 @@ def _group_quantifiers(text: str, synthetic_out: set[str] | None = None) -> str:
 
 
 _LEVEL_CHAIN_FOLLOW_PATTERN = (
-    r"(?:(?:\s*-\s*[1-9]00)*\s*-?\s*(?i:level)\b"
-    r"|\s*-?(?:\s*(?:,\s*(?i:and|or)\b|,|\b(?i:or)\b)\s*[1-9]00)+\s*(?:-\s*[1-9]00)?\s*-?\s*(?i:level)\b)"
+    r"(?:(?:\s*[/-]\s*[1-9]00)*\s*-?\s*(?i:level)\b"
+    r"|\s*-?(?:\s*(?:,\s*(?i:and|or)\b|,|\b(?i:or)\b)\s*[1-9]00)+\s*(?:[/-]\s*[1-9]00)*\s*-?\s*(?i:level)\b)"
 )
 
 
@@ -793,7 +807,7 @@ def _extract_exclusion_target_depts(text: str, excl_start: int) -> set[str] | No
             else:
                 clause_start = idx + 1
                 break
-        elif depth == 0 and ch in ";.":
+        elif depth == 0 and (ch == ";" or _is_sentence_period(text, idx)):
             clause_start = idx + 1
             break
     prefix = text[clause_start:excl_start]
@@ -863,7 +877,7 @@ def _protect_exclusions(text: str) -> str:
                     inner_paren_start = -1
                 j += 1
             elif rel_depth == 0:
-                if ch in ";.":
+                if ch == ";" or _is_sentence_period(text, j):
                     span_end = j
                     break
                 if ch == "/":
@@ -996,7 +1010,7 @@ def _find_clause_start(text: str, pos: int) -> int:
                     res += 1
                 return res
         elif depth == 0:
-            if ch in ";.,":
+            if ch in ";," or _is_sentence_period(text, idx):
                 res = idx + 1
                 while res < pos and text[res].isspace():
                     res += 1
@@ -1093,7 +1107,7 @@ def _protect_unparsed_grade_clauses(text: str) -> str:
                 rel_depth -= 1
                 j += 1
             elif rel_depth == 0:
-                if ch == ".":
+                if _is_sentence_period(text, j):
                     span_end = j
                     break
                 if ch == ";":
@@ -1164,7 +1178,7 @@ def _semi_tail_has_parseable_or(semi_text: str) -> bool:
                 break
             rel_depth -= 1
         elif rel_depth == 0:
-            if ch == ".":
+            if _is_sentence_period(s, k):
                 break
             if ch == ";":
                 segments.append(s[seg_start:k].strip())
@@ -1201,7 +1215,7 @@ def _comma_tail_continues_list(comma_text: str, *, at_exact_count: bool) -> bool
             if rel_depth == 0:
                 break
             rel_depth -= 1
-        elif rel_depth == 0 and ch in ".;":
+        elif rel_depth == 0 and (ch == ";" or _is_sentence_period(s, k)):
             break
         k += 1
     clause = s[1:k].strip()
@@ -1317,7 +1331,7 @@ def _group_at_least_n_with_protection(text: str) -> tuple[str, list[tuple[str, s
                 sep_re = sep_after_or_re if seen_or else sep_before_or_re
                 sep_match = sep_re.match(text[pos:])
                 if not sep_match:
-                    if pos < len(text) and text[pos] == ".":
+                    if pos < len(text) and _is_sentence_period(text, pos):
                         end_pos = pos
                     break
                 next_start = pos + sep_match.end()
@@ -1348,7 +1362,7 @@ def _group_at_least_n_with_protection(text: str) -> tuple[str, list[tuple[str, s
                     rejected_continuation = True
 
             clean_end = bool(
-                re.match(r"^\s*(?:$|[.;),]|and\b)", text[end_pos:], re.IGNORECASE)
+                re.match(r"^\s*(?:$|\.(?!\d)|[;),]|and\b)", text[end_pos:], re.IGNORECASE)
             )
             and_follow = re.match(r"^\s*(?:,\s*)?\band\b\s*", text[end_pos:], re.IGNORECASE)
             after_and = text[end_pos + and_follow.end():].lstrip() if and_follow else ""
@@ -1390,7 +1404,7 @@ def _group_at_least_n_with_protection(text: str) -> tuple[str, list[tuple[str, s
                     rel_depth -= 1
                     k += 1
                 elif rel_depth == 0:
-                    if ch == ".":
+                    if _is_sentence_period(text, k):
                         declined_end = k
                         break
                     if ch == ";" and re.match(r"^\s*and\b", text[k + 1:], re.IGNORECASE):
@@ -1426,7 +1440,8 @@ def _preprocess_for_ast(text: str) -> str:
     if not cleaned or not _has_parseable_rule(cleaned):
         cleaned = text
     cleaned = re.sub(
-        r"(?:\s*,\s*\b(?i:plus)\b\s+|(?<!\b[A-F])\s+\b(?i:plus)\b\s+)",
+        r"(?:\s*,\s*\b(?i:plus)\b\s+"
+        r"|(?<!\b[A-F])(?<!%)\s+\b(?i:plus)\b\s+(?!(?i:in|for|(?:minimum|average)\s+(?:in|for)|or\s+(?:better|higher|above|greater|equivalent))\b))",
         " and ",
         cleaned,
     )
@@ -1716,12 +1731,18 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
         has_or_higher = bool(
             re.search(r"\bor\s+(?:higher|above)\b", lvl_match.group(0), re.IGNORECASE)
         )
+        if "/" in lvl_spec and "-" in lvl_spec:
+            return None
         if "/" in lvl_spec:
             discrete_levels = [int(lv) for lv in lvl_spec.split("/")]
+            if any(a >= b for a, b in zip(discrete_levels, discrete_levels[1:])):
+                return None
             discrete_open_ended = has_or_higher
         elif "-" in lvl_spec:
-            lo_s, hi_s = re.split(r"\s*-\s*", lvl_spec, maxsplit=1)
-            lo_lvl, hi_lvl = int(lo_s), int(hi_s)
+            range_parts = re.split(r"\s*-\s*", lvl_spec)
+            if len(range_parts) != 2:
+                return None
+            lo_lvl, hi_lvl = int(range_parts[0]), int(range_parts[1])
             if lo_lvl > hi_lvl:
                 return None
             min_level = lo_lvl
@@ -2458,7 +2479,7 @@ def _apply_adjacent_course_heuristic(text: str) -> tuple[str, bool]:
     triggered = False
 
     same_prefix_re = re.compile(
-        rf"\b({DEPT_TOKEN_PATTERN})\s+(\d{{3}})((?:\s+\d{{3}})+)(?![A-Za-z0-9]|\s*-?\s*(?i:level)\b)"
+        rf"\b({DEPT_TOKEN_PATTERN})\s+(\d{{3}})((?:\s+\d{{3}})+)(?![A-Za-z0-9]|{_LEVEL_CHAIN_FOLLOW_PATTERN})"
     )
 
     def _expand_same_prefix(match: re.Match) -> str:

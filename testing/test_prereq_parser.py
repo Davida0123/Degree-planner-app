@@ -2347,3 +2347,80 @@ def test_case_b_multi_dept_exclusions_grade_propagation_and_level_chains():
         ast = parse_prereq_to_ast(raw)
         assert evaluate_ast(ast, {"CMPT 300": "A"})["satisfied"] is False
         assert "CMPT 300" not in json.dumps(ast)
+
+
+def test_level_spec_crashes_decimal_periods_grade_variants_and_slash_level_chains():
+    # Must-Fix #1: multi-hyphen, mixed slash/hyphen, and reversed slash level specs fail closed
+    for raw in [
+        "a 200-300-400 level CMPT course",
+        "a 100/200-300 level CMPT course",
+        "a 300/100-level or higher CMPT course",
+        "a 300/100-level CMPT course",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, {"CMPT 201": "A"})["satisfied"] is False
+
+    assert parse_prereq_to_ast("a 100/300-level or higher CMPT course") == logic(
+        "OR",
+        level_check(["CMPT"], 100, 199, 1, "D"),
+        level_check(["CMPT"], 300, 999, 1, "D"),
+    )
+
+    # Must-Fix #2: decimal points in credits/GPA are not sentence terminators
+    for raw, probe in [
+        ("At least 2 of 3.0 credits of CMPT, 3.0 credits of MATH, or STAT 151", {"STAT 151": "A"}),
+        ("At least 2 of 1.5 credits of MUSC or STAT 151", {"STAT 151": "A"}),
+        ("Two of CMPT 101, CMPT 103; 1.5 credits of MUSC; or STAT 151", {"STAT 151": "A"}),
+        ("Minimum grade of 70% in 3.0 credits of CMPT or CMPT 103", {"CMPT 103": "D"}),
+        ("Minimum grade of 70% in CMPT 101 or 3.0 credits of MATH or CMPT 103", {"CMPT 103": "D"}),
+        ("3 credits of ENGL not including 3.0 credits of writing or STAT 151", {"STAT 151": "A"}),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, probe)["satisfied"] is False
+
+    assert parse_prereq_to_ast(
+        "One of the following: 1.5 credits of MUSC; 3.0 credits of CMPT; or STAT 151."
+    ) == logic(
+        "OR",
+        credit_check(1.5, ["MUSC"]),
+        credit_check(3.0, ["CMPT"]),
+        course("STAT 151"),
+    )
+
+    # Must-Fix #7: hyphenated word signs, % plus, and post-grade minimum/average fail closed
+    for raw in [
+        "C-minus in CMPT 101 or CMPT 103",
+        "B-plus in CMPT 101 or CMPT 103",
+        "At least a C-minus in CMPT 101 or CMPT 103",
+        "70% plus in CMPT 101 or CMPT 103",
+        "At least 70% plus in CMPT 101 or CMPT 103",
+        "70% minimum in CMPT 101 or CMPT 103",
+        "C- minimum in CMPT 101 or CMPT 103",
+        "70% average in CMPT 101 or CMPT 103",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, {"CMPT 103": "D"})["satisfied"] is False
+
+    # Preserve catalog "plus Minimum grade of ..."
+    assert parse_prereq_to_ast(
+        "Minimum grade of C- in SOWK 110, SOWK 111, and SOWK 112 plus Minimum grade of D in PSYC 104."
+    ) == logic(
+        "AND",
+        course("SOWK 110", "C-"),
+        course("SOWK 111", "C-"),
+        course("SOWK 112", "C-"),
+        course("PSYC 104", "D"),
+    )
+
+    # Should-Fix #1: slash level chains in expand_chain and adjacent-course heuristic
+    assert parse_prereq_to_ast("CMPT 200 or 300/400-level MATH course") == logic(
+        "OR",
+        course("CMPT 200"),
+        level_check(["MATH"], 300, 399, 1, "D"),
+        level_check(["MATH"], 400, 499, 1, "D"),
+    )
+    ast_adj_slash = parse_prereq_to_ast("CMPT 200 300/400-level MATH course")
+    assert "CMPT 300" not in json.dumps(ast_adj_slash)
