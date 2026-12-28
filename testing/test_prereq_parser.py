@@ -2111,3 +2111,110 @@ def test_semicolon_one_of_with_prose_middle_branch():
         "One of the following: consent of instructor; or permission of department."
     )
     assert ast_all_prose["node_type"] == "MANUAL_APPROVAL"
+
+
+def test_at_least_n_inner_grade_exclusion_plus_gpa_and_phrasing():
+    # Must-Fix #1: unparsed leading grades inside at least N of (...) fail closed
+    for raw in [
+        "at least 2 of (70% in CMPT 101 or CMPT 103 or CMPT 200)",
+        "at least 2 of (minimum grade of 70% in CMPT 101 or CMPT 103 or CMPT 200)",
+        "at least 2 of (minimum grade of D- in CMPT 101 or CMPT 103 or CMPT 200)",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, {"CMPT 103": "D", "CMPT 200": "D"})["satisfied"] is False
+
+    # Must-Fix #1: leading valid grade inside at least N of (...) propagates to siblings
+    for raw in [
+        "at least 2 of (minimum grade of C- in CMPT 101 or CMPT 103 or CMPT 200)",
+        "Two of C- in CMPT 101, CMPT 103, or CMPT 200",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast == at_least_n(
+            2,
+            course("CMPT 101", "C-"),
+            course("CMPT 103", "C-"),
+            course("CMPT 200", "C-"),
+        )
+        assert evaluate_ast(ast, {"CMPT 103": "D", "CMPT 200": "D"})["satisfied"] is False
+        assert evaluate_ast(ast, {"CMPT 103": "C-", "CMPT 200": "C-"})["satisfied"] is True
+
+    # Outer C- must not be downgraded to CR for subsequent items
+    ast_no_cr_downgrade = parse_prereq_to_ast(
+        "Minimum of C- in two of BCSC 205, CR in BCSC 397, or BCSC 313"
+    )
+    assert ast_no_cr_downgrade == at_least_n(
+        2,
+        course("BCSC 205", "C-"),
+        course("BCSC 397", "CR"),
+        course("BCSC 313", "C-"),
+    )
+
+    # Must-Fix #1: trailing exclusions inside at least N of (...) apply to earlier wildcards or fail closed
+    ast_aln_inner_excl = parse_prereq_to_ast(
+        "at least 2 of (a 300-level CMPT course or a 300-level MATH course or a 300-level STAT course, not including CMPT 310)"
+    )
+    assert evaluate_ast(ast_aln_inner_excl, {"CMPT 310": "A", "MATH 301": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_aln_inner_excl, {"CMPT 305": "A", "MATH 301": "A"})["satisfied"] is True
+
+    ast_aln_inner_excl_manual = parse_prereq_to_ast(
+        "at least 2 of (a 300-level CMPT course or a 300-level MATH course or a 300-level STAT course, not including topics courses)"
+    )
+    assert ast_aln_inner_excl_manual["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_aln_inner_excl_manual, {"CMPT 399": "A", "MATH 301": "A"})["satisfied"] is False
+
+    # Must-Fix #2: word-sign "plus" grades are preserved and fail closed (never rewritten to "and")
+    for raw in [
+        "B plus in CMPT 101 or CMPT 103",
+        "C plus in CMPT 101 or CMPT 103",
+        "At least a B plus in CMPT 101 or CMPT 103",
+        "Minimum of B plus in CMPT 101 or CMPT 103",
+        "B plus or higher in CMPT 101 or CMPT 103",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, {"CMPT 103": "D"})["satisfied"] is False
+
+    ast_c_minus_then_b_plus = parse_prereq_to_ast(
+        "Minimum grade of C- in CMPT 101 or B plus in CMPT 103 or CMPT 200"
+    )
+    assert evaluate_ast(ast_c_minus_then_b_plus, {"CMPT 200": "C-"})["satisfied"] is False
+    assert evaluate_ast(ast_c_minus_then_b_plus, {"CMPT 101": "C-"})["satisfied"] is True
+
+    ast_min_b_plus = parse_prereq_to_ast(
+        "Minimum grade of B plus in CMPT 101 or CMPT 103"
+    )
+    assert ast_min_b_plus["node_type"] == "MANUAL_APPROVAL"
+    assert "B plus" in ast_min_b_plus["raw_text"]
+    assert "B and" not in ast_min_b_plus["raw_text"]
+
+    # Should-Fix #2: N-of-M word counts >10 and "courses from" phrasing
+    ast_twelve = parse_prereq_to_ast("Twelve of CMPT 101 or CMPT 103")
+    assert ast_twelve["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_twelve, {"CMPT 103": "D"})["satisfied"] is False
+
+    assert parse_prereq_to_ast(
+        "At least two courses from CMPT 101, CMPT 103, or CMPT 200"
+    ) == at_least_n(2, course("CMPT 101"), course("CMPT 103"), course("CMPT 200"))
+
+    ast_courses_from_level = parse_prereq_to_ast(
+        "At least two courses from a 200-level CMPT course or a 200-level MATH course"
+    )
+    assert ast_courses_from_level["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_courses_from_level, {"MATH 200": "A"})["satisfied"] is False
+
+    # Should-Fix #3: GPA leading phrases fail closed and trailing semicolon inside at least N of (...) warns
+    for raw in [
+        "Minimum GPA of 2.0 in CMPT 101 or CMPT 103",
+        "2.0 GPA in CMPT 101 or CMPT 103",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, {"CMPT 103": "D"})["satisfied"] is False
+
+    semi_tail_warnings = []
+    parse_prereq_to_ast(
+        "at least 2 of (CMPT 101 or CMPT 103; or STAT 151)",
+        warnings_out=semi_tail_warnings,
+    )
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in semi_tail_warnings)

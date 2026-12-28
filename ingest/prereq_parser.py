@@ -21,7 +21,11 @@ GRADE_TOKEN_PATTERN = r"(?:CR|[A-C][+-]?|D\+?)"
 GRADE_CAPTURE_PATTERN = r"(CR|[A-C][+-]?|D\+?)"
 GRADE_TAG_RE = re.compile(rf"__GRADE_{GRADE_CAPTURE_PATTERN}__")
 TOP_LEVEL_OR_RE = r"\bor\b(?!\s+(?:better|higher|above|greater)\b)"
-AT_LEAST_N_COUNT_PATTERN = r"(?:zero|two|three|four|five|six|seven|eight|nine|ten|0|[2-9]|\d{2,})"
+AT_LEAST_N_COUNT_PATTERN = (
+    r"(?:zero|two|three|four|five|six|seven|eight|nine|ten"
+    r"|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
+    r"|twenty|thirty|forty-five|sixty|0|[2-9]|\d{2,})"
+)
 AT_LEAST_N_PAREN_START_RE = re.compile(
     rf"^\s*at\s+least\s+({AT_LEAST_N_COUNT_PATTERN})\s+of\s*\(",
     re.IGNORECASE,
@@ -125,6 +129,7 @@ LEADING_GRADE_SHORT_RE = re.compile(
 _SPACED_SIGN_GRADE = r"(?:[A-Za-z][+-]{1,2}|[A-F]\s+[+-]{1,2})"
 _WORD_SIGN_GRADE = r"[A-F]\s+(?i:plus|minus)"
 _PCT_GRADE = r"\d+(?:\.\d+)?(?:\s*%|\s+(?i:percent|per\s+cent))"
+_GPA_GRADE = r"\d+(?:\.\d+)?\s+(?i:gpa|cgpa)"
 _PAREN_QUAL = r"(?:\s*\([^()]{1,30}\))?"
 _UNPARSED_GRADE_COMP = (
     r"(?i:or\s+(?:better|higher|above|greater|equivalent|more|passing|comparable)"
@@ -135,11 +140,11 @@ _TIER1_GRADE_TOK = (
     r"(?:\([^()]{1,30}\)|(?!\b(?i:in|for|credits?|courses?|level)\b)[^\s;,()]+)"
 )
 _UNPARSED_GRADE_CORE = (
-    rf"(?:(?:(?i:a)\s+)?(?:(?i:minimum\s+grades?(?:\s+of)?|grades?\s+of\s+at\s+least|grades?(?:\s+of)?))\s+"
+    rf"(?:(?:(?i:a)\s+)?(?:(?i:minimum\s+(?:grades?|gpa|cgpa|average|score)(?:\s+of)?|(?:grades?|gpa|cgpa|average|score)\s+of\s+at\s+least|(?:grades?|gpa|cgpa|average|score)(?:\s+of)?))\s+"
     rf"{_TIER1_GRADE_TOK}(?:\s+{_TIER1_GRADE_TOK}){{0,7}}"
     rf"|(?:(?i:a)\s+)?(?:(?i:at\s+least(?:\s+a)?|minimum(?:\s+of(?:\s+a)?)?))\s+"
-    rf"(?:{_SPACED_SIGN_GRADE}|{_WORD_SIGN_GRADE}|{_PCT_GRADE}|(?:CR|[A-F][+-]?)){_UNPARSED_GRADE_TAIL}"
-    rf"|(?:(?i:a)\s+)?(?:{_SPACED_SIGN_GRADE}|{_WORD_SIGN_GRADE}|{_PCT_GRADE}|(?:CR|[A-F][+-]?)){_UNPARSED_GRADE_TAIL})"
+    rf"(?:{_SPACED_SIGN_GRADE}|{_WORD_SIGN_GRADE}|{_PCT_GRADE}|{_GPA_GRADE}|(?:CR|[A-F][+-]?)){_UNPARSED_GRADE_TAIL}"
+    rf"|(?:(?i:a)\s+)?(?:{_SPACED_SIGN_GRADE}|{_WORD_SIGN_GRADE}|{_PCT_GRADE}|{_GPA_GRADE}|(?:CR|[A-F][+-]?)){_UNPARSED_GRADE_TAIL})"
     r"\s+(?i:in|for)\s+"
 )
 UNPARSED_LEADING_GRADE_RE = re.compile(rf"^{_UNPARSED_GRADE_CORE}")
@@ -172,9 +177,15 @@ WORD_TO_INT = {
     "eight": 8,
     "nine": 9,
     "ten": 10,
+    "eleven": 11,
     "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
     "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
     "eighteen": 18,
+    "nineteen": 19,
     "twenty": 20,
     "thirty": 30,
     "forty-five": 45,
@@ -185,7 +196,7 @@ ADVISORY_SEMI_RE = re.compile(
     re.IGNORECASE,
 )
 AT_LEAST_N_PREFIX_RE = re.compile(
-    rf"\b(?:at\s+least\s+)?(?:any\s+)?({AT_LEAST_N_COUNT_PATTERN})\s+of"
+    rf"\b(?:at\s+least\s+)?(?:any\s+)?({AT_LEAST_N_COUNT_PATTERN})\s+(?:of|courses?\s+from|from)"
     r"(?!\s+(?:which|those|these|their|its)\b)"
     r"(?:\s+the\s+following(?:\s+courses)?)?\s*[:;]?\s*",
     re.IGNORECASE,
@@ -1341,7 +1352,11 @@ def _preprocess_for_ast(text: str) -> str:
     cleaned = ADVISORY_SEMI_RE.sub("", text).strip()
     if not cleaned or not _has_parseable_rule(cleaned):
         cleaned = text
-    cleaned = re.sub(r"\s*,?\s+\bplus\b\s+", " and ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"(?:\s*,\s*\b(?i:plus)\b\s+|(?<!\b[A-F])\s+\b(?i:plus)\b\s+)",
+        " and ",
+        cleaned,
+    )
     cleaned = _protect_unparsed_grade_clauses(cleaned)
     cleaned = _protect_level_ranges(cleaned)
     cleaned = _protect_dept_lists(cleaned)
@@ -1403,7 +1418,10 @@ def _extract_exclusions(expr: str) -> tuple[list[str], str] | None:
 
 
 def _parse_at_least_n(
-    expr: str, current_grade: str, ambiguous_state: dict | None = None
+    expr: str,
+    current_grade: str,
+    ambiguous_state: dict | None = None,
+    synthetic_groups: set[str] | None = None,
 ) -> dict | None:
     candidate = expr[:-1].strip() if expr.endswith(".") else expr.strip()
     match = AT_LEAST_N_PAREN_START_RE.match(candidate)
@@ -1427,21 +1445,30 @@ def _parse_at_least_n(
     else:
         return None
     inner = candidate[open_idx + 1 : -1].strip()
+    if _has_unparsed_leading_grade_clause(inner):
+        return None
     parts = split_at_top_level(inner, TOP_LEVEL_OR_RE)
     if len(parts) < 2 or count > len(parts):
         return None
-    if ambiguous_state is not None and any(
-        _has_parseable_rule(p)
-        and (
-            len(split_at_top_level(p, r"\band\b")) > 1
-            or len(split_at_top_level(p, r";")) > 1
+    if ambiguous_state is not None and (
+        len(split_at_top_level(inner, r";")) > 1
+        or any(
+            _has_parseable_rule(p) and len(split_at_top_level(p, r"\band\b")) > 1
+            for p in parts
         )
-        for p in parts
     ):
         ambiguous_state["found"] = True
-    children = [
-        _parse_expr(p, current_grade, ambiguous_state=ambiguous_state) for p in parts
-    ]
+    children = _parse_branch_list(
+        inner,
+        "OR",
+        parts,
+        current_grade,
+        ambiguous_state,
+        synthetic_groups=synthetic_groups,
+        allow_cr_downgrade=(current_grade == "D"),
+    )
+    if children is None:
+        return None
     return {
         "node_type": "AT_LEAST_N",
         "count": count,
@@ -1785,13 +1812,29 @@ def _propagated_branch_grade(part: str, op: str) -> str | None:
     return None
 
 
-def _parse_branches_with_trailing_exclusion(
+def _next_running_grade(
+    running_grade: str,
+    new_grade: str | None,
+    *,
+    allow_cr_downgrade: bool,
+) -> str:
+    if new_grade is None:
+        return running_grade
+    if not allow_cr_downgrade and new_grade == "CR" and running_grade not in {"D", "CR"}:
+        return running_grade
+    return new_grade
+
+
+def _parse_branch_list(
     expr: str,
     op: str,
     parts: list[str],
     current_grade: str,
     ambiguous_state: dict | None,
-) -> dict:
+    *,
+    synthetic_groups: set[str] | None = None,
+    allow_cr_downgrade: bool = True,
+) -> list[dict] | None:
     parsed_nodes: list[dict] = []
     running_grade = current_grade
     for k, part in enumerate(parts):
@@ -1799,9 +1842,11 @@ def _parse_branches_with_trailing_exclusion(
             parsed_nodes.append(
                 _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
             )
-            new_g = _propagated_branch_grade(part, op)
-            if new_g is not None:
-                running_grade = new_g
+            running_grade = _next_running_grade(
+                running_grade,
+                _propagated_branch_grade(part, op),
+                allow_cr_downgrade=allow_cr_downgrade,
+            )
             continue
 
         part_body, excl_groups, had_comma = _split_trailing_exclusions(part)
@@ -1823,20 +1868,22 @@ def _parse_branches_with_trailing_exclusion(
 
             if excl_codes is None:
                 if earlier_wildcards or had_comma or not curr_wildcards:
-                    return make_course_node(expr)
+                    return None
                 parsed_nodes.append(
                     _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
                 )
-                new_g = _propagated_branch_grade(part_body, op)
-                if new_g is not None:
-                    running_grade = new_g
+                running_grade = _next_running_grade(
+                    running_grade,
+                    _propagated_branch_grade(part_body, op),
+                    allow_cr_downgrade=allow_cr_downgrade,
+                )
                 continue
 
             prefix_course_codes = set().union(
                 *(_collect_course_check_codes(n) for n in parsed_nodes + [part_body_node])
             )
             if any(c in prefix_course_codes for c in excl_codes):
-                return make_course_node(expr)
+                return None
 
             if earlier_wildcards:
                 _apply_exclusions_to_wildcards(
@@ -1847,14 +1894,16 @@ def _parse_branches_with_trailing_exclusion(
                 _apply_exclusions_to_wildcards(curr_wildcards, excl_codes)
                 parsed_nodes.append(part_body_node)
             elif _count_manual_nodes(part_body_node) == 0:
-                return make_course_node(expr)
+                return None
             else:
                 parsed_nodes.append(
                     _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
                 )
-            new_g = _propagated_branch_grade(part_body, op)
-            if new_g is not None:
-                running_grade = new_g
+            running_grade = _next_running_grade(
+                running_grade,
+                _propagated_branch_grade(part_body, op),
+                allow_cr_downgrade=allow_cr_downgrade,
+            )
             continue
 
         if op == "OR":
@@ -1879,15 +1928,17 @@ def _parse_branches_with_trailing_exclusion(
 
                     if excl_codes is None:
                         if earlier_wildcards or sub0_comma or not sub0_wildcards:
-                            return make_course_node(expr)
+                            return None
                         parsed_nodes.append(
                             _parse_expr(
                                 part, running_grade, ambiguous_state=ambiguous_state
                             )
                         )
-                        new_g = _propagated_branch_grade(part, op)
-                        if new_g is not None:
-                            running_grade = new_g
+                        running_grade = _next_running_grade(
+                            running_grade,
+                            _propagated_branch_grade(part, op),
+                            allow_cr_downgrade=allow_cr_downgrade,
+                        )
                         continue
 
                     prefix_course_codes = set().union(
@@ -1897,7 +1948,7 @@ def _parse_branches_with_trailing_exclusion(
                         )
                     )
                     if any(c in prefix_course_codes for c in excl_codes):
-                        return make_course_node(expr)
+                        return None
 
                     if earlier_wildcards:
                         _apply_exclusions_to_wildcards(
@@ -1912,19 +1963,44 @@ def _parse_branches_with_trailing_exclusion(
                                 part, running_grade, ambiguous_state=ambiguous_state
                             )
                         )
-                    new_g = _propagated_branch_grade(part, op)
-                    if new_g is not None:
-                        running_grade = new_g
+                    running_grade = _next_running_grade(
+                        running_grade,
+                        _propagated_branch_grade(part, op),
+                        allow_cr_downgrade=allow_cr_downgrade,
+                    )
                     continue
 
         parsed_nodes.append(
             _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
         )
-        new_g = _propagated_branch_grade(part, op)
-        if new_g is not None:
-            running_grade = new_g
+        running_grade = _next_running_grade(
+            running_grade,
+            _propagated_branch_grade(part, op),
+            allow_cr_downgrade=allow_cr_downgrade,
+        )
 
-    return _make_logic_node(op, parsed_nodes)
+    return parsed_nodes
+
+
+def _parse_branches_with_trailing_exclusion(
+    expr: str,
+    op: str,
+    parts: list[str],
+    current_grade: str,
+    ambiguous_state: dict | None,
+    synthetic_groups: set[str] | None = None,
+) -> dict:
+    children = _parse_branch_list(
+        expr,
+        op,
+        parts,
+        current_grade,
+        ambiguous_state,
+        synthetic_groups=synthetic_groups,
+    )
+    if children is None:
+        return make_course_node(expr)
+    return _make_logic_node(op, children)
 
 
 def _parse_expr(
