@@ -21,7 +21,7 @@ GRADE_TOKEN_PATTERN = r"(?:CR|[A-C][+-]?|D\+?)"
 GRADE_CAPTURE_PATTERN = r"(CR|[A-C][+-]?|D\+?)"
 GRADE_TAG_RE = re.compile(rf"__GRADE_{GRADE_CAPTURE_PATTERN}__")
 TOP_LEVEL_OR_RE = r"\bor\b(?!\s+(?:better|higher|above)\b)"
-AT_LEAST_N_COUNT_PATTERN = r"(?:two|three|four|five|six|\d+)"
+AT_LEAST_N_COUNT_PATTERN = r"(?:zero|two|three|four|five|six|seven|eight|nine|ten|0|[2-9]|\d{2,})"
 AT_LEAST_N_PAREN_START_RE = re.compile(
     rf"^\s*at\s+least\s+({AT_LEAST_N_COUNT_PATTERN})\s+of\s*\(",
     re.IGNORECASE,
@@ -39,7 +39,12 @@ STANDALONE_PREREQ_START_RE = re.compile(
 
 
 def _normalize_dashes(text: str) -> str:
-    return text.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    return (
+        text.replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\u2212", "-")
+        .replace("\u00ad", "")
+    )
 
 
 # Case-insensitive keywords, case-sensitive grade letter [A-C][+-]? / D+? or CR so lowercase "a" is never a grade.
@@ -47,15 +52,27 @@ LEADING_GRADE_FULL_RE = re.compile(
     r"^(?:[Aa]\s+)?"
     r"(?:[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]"
     r"|[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]\s+[Aa][Tt]\s+[Ll][Ee][Aa][Ss][Tt]"
+    r"|[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]"
     r"|[Aa][Tt]\s+[Ll][Ee][Aa][Ss][Tt](?:\s+[Aa])?"
     r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Oo][Ff]"
     r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm])\s+"
     + GRADE_CAPTURE_PATTERN
+    + r"(?:\s+(?i:or\s+(?:better|higher|above)))?"
     + r"\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
 )
 LEADING_GRADE_SHORT_RE = re.compile(
-    r"^(?:[Aa]\s+)?" + GRADE_CAPTURE_PATTERN + r"\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
+    r"^(?:[Aa]\s+)?"
+    + GRADE_CAPTURE_PATTERN
+    + r"(?:\s+(?i:or\s+(?:better|higher|above)))?"
+    + r"\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
 )
+_UNPARSED_GRADE_CORE = (
+    r"(?:(?:a\s+)?(?:minimum\s+grades?\s+of|grades?\s+of\s+at\s+least|grades?\s+of|at\s+least(?:\s+a)?|minimum\s+of|minimum)\s+[^\s;,()]+(?:\s+percent)?(?:\s+or\s+(?:better|higher|above))?"
+    r"|(?:a\s+)?(?:[A-Za-z][+-]{1,2}|\d+(?:\.\d+)?%)(?:\s+or\s+(?:better|higher|above))?)"
+    r"\s+(?:in|for)\s+"
+)
+UNPARSED_LEADING_GRADE_RE = re.compile(rf"^{_UNPARSED_GRADE_CORE}", re.IGNORECASE)
+LEADING_GRADE_ANY_RE = re.compile(rf"\b{_UNPARSED_GRADE_CORE}", re.IGNORECASE)
 LEADING_CREDIT_IN_RE = re.compile(
     r"^(?:[Aa]\s+)?[Cc][Rr][Ee][Dd][Ii][Tt]\s+[Ii][Nn]\s+"
 )
@@ -73,6 +90,7 @@ QUANTIFIER_RE = re.compile(
     re.IGNORECASE,
 )
 WORD_TO_INT = {
+    "zero": 0,
     "one": 1,
     "two": 2,
     "three": 3,
@@ -96,7 +114,9 @@ ADVISORY_SEMI_RE = re.compile(
     re.IGNORECASE,
 )
 AT_LEAST_N_PREFIX_RE = re.compile(
-    r"\b(?:at\s+least\s+)?(?:any\s+)?(two|three|four|five|six|[2-9])\s+of(?:\s+the\s+following(?:\s+courses)?)?\s*[:;]?\s*",
+    rf"\b(?:at\s+least\s+)?(?:any\s+)?({AT_LEAST_N_COUNT_PATTERN})\s+of"
+    r"(?!\s+(?:which|those|these|their|its)\b)"
+    r"(?:\s+the\s+following(?:\s+courses)?)?\s*[:;]?\s*",
     re.IGNORECASE,
 )
 LEVEL_HINT_RE = re.compile(
@@ -645,8 +665,100 @@ def _protect_exclusions(text: str) -> str:
     return "".join(out)
 
 
+def _protect_unparsed_grade_clauses(text: str) -> str:
+    """Wrap clauses led by invalid/unparsed grade phrases so RHS options never downgrade to D."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        match = LEADING_GRADE_ANY_RE.search(text, i)
+        if not match:
+            out.append(text[i:])
+            break
+        start = match.start()
+        if (
+            _strip_leading_grade_scope(text[start:])[0] is not None
+            or re.search(r"\(\s*$", text[:start])
+        ):
+            out.append(text[i:match.end()])
+            i = match.end()
+            continue
+
+        out.append(text[i:start])
+        j = match.end()
+        rel_depth = 0
+        span_end = len(text)
+        while j < len(text):
+            ch = text[j]
+            if ch == "(":
+                rel_depth += 1
+                j += 1
+            elif ch == ")":
+                if rel_depth == 0:
+                    span_end = j
+                    break
+                rel_depth -= 1
+                j += 1
+            elif rel_depth == 0:
+                if ch == ".":
+                    span_end = j
+                    break
+                if ch == ";":
+                    after_semi = re.sub(
+                        r"^\s*(?:or|and)\b\s*", "", text[j + 1:].lstrip(), flags=re.IGNORECASE
+                    )
+                    next_chunk = after_semi.split(";")[0].split(".")[0]
+                    if (
+                        _strip_leading_grade_scope(after_semi)[0] is not None
+                        or not _has_parseable_rule(next_chunk)
+                    ):
+                        span_end = j
+                        break
+                    j += 1
+                    continue
+                if j == 0 or not text[j - 1].isalnum():
+                    and_match = re.match(r"\band\b", text[j:], re.IGNORECASE)
+                    if and_match:
+                        after_and = text[j + and_match.end():].lstrip()
+                        if _strip_leading_grade_scope(after_and)[0] is not None:
+                            span_end = j
+                            break
+                        j += and_match.end()
+                        continue
+                    or_match = re.match(TOP_LEVEL_OR_RE, text[j:], re.IGNORECASE)
+                    if or_match:
+                        after_or = text[j + or_match.end():].lstrip()
+                        next_chunk = (
+                            split_at_top_level(after_or, TOP_LEVEL_OR_RE)[0]
+                            .split(";")[0]
+                            .split(".")[0]
+                        )
+                        if (
+                            _strip_leading_grade_scope(after_or)[0] is not None
+                            or not _has_parseable_rule(next_chunk)
+                        ):
+                            span_end = j
+                            break
+                        j += or_match.end()
+                        continue
+                j += 1
+            else:
+                j += 1
+
+        raw_span = text[start:span_end]
+        trailing_ws_len = len(raw_span) - len(raw_span.rstrip())
+        trailing_ws = raw_span[len(raw_span) - trailing_ws_len:] if trailing_ws_len else ""
+        trimmed = raw_span.strip()
+        if trimmed:
+            out.append(f"({trimmed}){trailing_ws}")
+        else:
+            out.append(raw_span)
+        i = span_end
+
+    return "".join(out)
+
+
 def _group_at_least_n(text: str) -> str:
-    """Normalize N-of-M course lists into 'at least N of (C1 or C2 or ...)'."""
+    """Normalize N-of-M course lists into 'at least N of (C1 or C2 or ...)', wrapping declined ones."""
     out = []
     i = 0
     item_re = re.compile(rf"^(?:{GRADE_TOKEN_PATTERN}\s+(?i:in)\s+)?{COURSE_CODE_PATTERN}")
@@ -659,61 +771,96 @@ def _group_at_least_n(text: str) -> str:
             i += 1
             continue
 
-        raw_num = match.group(1).lower()
-        count = WORD_TO_INT.get(raw_num) or int(raw_num)
+        count = _parse_number_or_word(match.group(1))
         j = match.end()
-        # Skip non-positive counts or non-list phrasings like "two 200-level courses".
-        if count <= 0 or re.match(r"^(?:a\s+|an\s+|any\s+|[1-9]00-level)", text[j:], re.IGNORECASE):
+        if text[j:].lstrip().startswith("("):
             out.append(text[i:match.end()])
             i = match.end()
             continue
 
+        accepted = False
         items: list[str] = []
         seen_or = False
-        pos = j
         end_pos = j
-        while pos < len(text):
-            while pos < len(text) and text[pos].isspace():
-                pos += 1
-            if pos >= len(text) or text[pos] in ";)":
-                end_pos = pos
-                break
-            item_match = item_re.match(text[pos:])
-            if not item_match:
-                break
-            items.append(item_match.group(0).strip())
-            pos += item_match.end()
-            end_pos = pos
-
-            # Never consume 'and' as an intra-list separator; once 'or' is seen, stop on bare commas.
-            sep_re = sep_after_or_re if seen_or else sep_before_or_re
-            sep_match = sep_re.match(text[pos:])
-            if not sep_match:
-                if pos < len(text) and text[pos] == ".":
+        if count is not None and count > 0:
+            pos = j
+            while pos < len(text):
+                while pos < len(text) and text[pos].isspace():
+                    pos += 1
+                if pos >= len(text) or text[pos] in ";)":
                     end_pos = pos
-                break
-            next_start = pos + sep_match.end()
-            if not item_re.match(text[next_start:]):
+                    break
+                item_match = item_re.match(text[pos:])
+                if not item_match:
+                    break
+                items.append(item_match.group(0).strip())
+                pos += item_match.end()
                 end_pos = pos
-                break
-            if re.search(r"\bor\b", sep_match.group(0), re.IGNORECASE):
-                seen_or = True
-            pos = next_start
 
-        and_follow = re.match(r"^\s*(?:,\s*)?\band\b\s*", text[end_pos:], re.IGNORECASE)
-        and_course_follows = bool(
-            and_follow and item_re.match(text[end_pos + and_follow.end():])
-        )
-        if (
-            len(items) >= 2
-            and len(items) >= count
-            and not (not seen_or and len(items) == count and and_course_follows)
-        ):
+                # Never consume 'and' as an intra-list separator; once 'or' is seen, stop on bare commas.
+                sep_re = sep_after_or_re if seen_or else sep_before_or_re
+                sep_match = sep_re.match(text[pos:])
+                if not sep_match:
+                    if pos < len(text) and text[pos] == ".":
+                        end_pos = pos
+                    break
+                next_start = pos + sep_match.end()
+                if not item_re.match(text[next_start:]):
+                    end_pos = pos
+                    break
+                if re.search(r"\bor\b", sep_match.group(0), re.IGNORECASE):
+                    seen_or = True
+                pos = next_start
+
+            and_follow = re.match(r"^\s*(?:,\s*)?\band\b\s*", text[end_pos:], re.IGNORECASE)
+            and_course_follows = bool(
+                and_follow and item_re.match(text[end_pos + and_follow.end():])
+            )
+            accepted = (
+                len(items) >= 2
+                and len(items) >= count
+                and not (not seen_or and len(items) == count and and_course_follows)
+            )
+
+        if accepted:
             out.append(f"at least {count} of ({' or '.join(items)})")
             i = end_pos
-        else:
+        elif re.search(r"\(\s*$", text[:i]):
             out.append(text[i:match.end()])
             i = match.end()
+        else:
+            # Wrap declined N-of-M clause so ';', 'or', and options cannot leak out as top-level OR.
+            k = j
+            rel_depth = 0
+            declined_end = len(text)
+            while k < len(text):
+                ch = text[k]
+                if ch == "(":
+                    rel_depth += 1
+                    k += 1
+                elif ch == ")":
+                    if rel_depth == 0:
+                        declined_end = k
+                        break
+                    rel_depth -= 1
+                    k += 1
+                elif rel_depth == 0:
+                    if ch == ".":
+                        declined_end = k
+                        break
+                    if ch == ";" and re.match(r"^\s*and\b", text[k + 1:], re.IGNORECASE):
+                        declined_end = k
+                        break
+                    k += 1
+                else:
+                    k += 1
+
+            raw_span = text[i:declined_end]
+            trailing_ws_len = len(raw_span) - len(raw_span.rstrip())
+            trailing_ws = raw_span[len(raw_span) - trailing_ws_len:] if trailing_ws_len else ""
+            trimmed = raw_span.strip()
+            out.append(f"({trimmed}){trailing_ws}")
+            i = declined_end
 
     return "".join(out)
 
@@ -723,6 +870,7 @@ def _preprocess_for_ast(text: str) -> str:
     if not cleaned or not _has_parseable_rule(cleaned):
         cleaned = text
     cleaned = re.sub(r"\s*,?\s+\bplus\b\s+", " and ", cleaned, flags=re.IGNORECASE)
+    cleaned = _protect_unparsed_grade_clauses(cleaned)
     cleaned = _protect_level_ranges(cleaned)
     cleaned = _protect_dept_lists(cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
@@ -1049,6 +1197,12 @@ def _parse_expr(
     if not _has_parseable_rule(expr):
         return make_course_node(expr)
 
+    # Guard declined N-of-M lists and unparsed leading grade scopes before semicolon splitting.
+    if AT_LEAST_N_PREFIX_RE.match(expr) and not AT_LEAST_N_PAREN_START_RE.match(expr):
+        return make_course_node(expr)
+    if _strip_leading_grade_scope(expr)[0] is None and UNPARSED_LEADING_GRADE_RE.match(expr):
+        return make_course_node(expr)
+
     # 1. Handle top-level semicolons before splitting on 'or'/'and'.
     semi_parts = split_at_top_level(expr, r";")
     if len(semi_parts) > 1:
@@ -1117,8 +1271,10 @@ def _parse_expr(
     if len(split_at_top_level(expr, r";")) > 1:
         return _parse_expr(expr, current_grade, ambiguous_state=ambiguous_state)
 
-    # Keep declined/unparenthesized N-of-M lists intact as MANUAL_APPROVAL instead of splitting them.
+    # Keep declined/unparenthesized N-of-M lists and unparsed grade scopes intact as MANUAL_APPROVAL.
     if AT_LEAST_N_PREFIX_RE.match(expr) and not AT_LEAST_N_PAREN_START_RE.match(expr):
+        return make_course_node(expr)
+    if _strip_leading_grade_scope(expr)[0] is None and UNPARSED_LEADING_GRADE_RE.match(expr):
         return make_course_node(expr)
 
     # 3. Lowest precedence binary operator: OR

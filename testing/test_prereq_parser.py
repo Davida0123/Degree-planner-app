@@ -1402,3 +1402,73 @@ def test_unquantified_plural_levels_reversed_ranges_and_trailing_level_chains():
         "a 300-200 level or higher CMPT course",
     ]:
         assert parse_prereq_to_ast(bad_range)["node_type"] == "MANUAL_APPROVAL"
+
+
+def test_leading_grade_scopes_or_higher_grade_of_and_unparsed_fail_closed():
+    ast_higher = parse_prereq_to_ast("Minimum grade of C- or higher in CMPT 101 or CMPT 103.")
+    assert ast_higher == logic("OR", course("CMPT 101", "C-"), course("CMPT 103", "C-"))
+    assert evaluate_ast(ast_higher, {"CMPT 103": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_higher, {"CMPT 103": "C-"})["satisfied"] is True
+
+    ast_above = parse_prereq_to_ast("Minimum grade of B or above in CMPT 101 or CMPT 103.")
+    assert ast_above == logic("OR", course("CMPT 101", "B"), course("CMPT 103", "B"))
+    assert evaluate_ast(ast_above, {"CMPT 103": "D"})["satisfied"] is False
+
+    assert parse_prereq_to_ast("A grade of B in CMPT 101 or CMPT 103.") == logic(
+        "OR", course("CMPT 101", "B"), course("CMPT 103", "B")
+    )
+    assert parse_prereq_to_ast("C- or higher in CMPT 101 or CMPT 103.") == logic(
+        "OR", course("CMPT 101", "C-"), course("CMPT 103", "C-")
+    )
+
+    # Soft hyphen in source catalog (e.g. ECON 489) normalized before grade parsing
+    assert parse_prereq_to_ast("A minimum grade of C\xad- in ECON 389.") == course("ECON 389", "C-")
+
+    for bad_scope in [
+        "Minimum grade of 70% in CMPT 101 or CMPT 103.",
+        "Minimum grade of D- in CMPT 101 or CMPT 103.",
+        "Minimum grade of D- in CMPT 101; or CMPT 103.",
+    ]:
+        ast = parse_prereq_to_ast(bad_scope)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, {"CMPT 103": "D"})["satisfied"] is False
+
+    ast_mixed = parse_prereq_to_ast(
+        "CMPT 200 or minimum grade of 70% in CMPT 101 or CMPT 103."
+    )
+    assert evaluate_ast(ast_mixed, {"CMPT 103": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_mixed, {"CMPT 200": "D"})["satisfied"] is True
+
+    # MATH 114 preserves valid C- in MATH 099 branch after unparsed 80% high-school branch
+    ast_math_114 = parse_prereq_to_ast(
+        "A minimum grade of 80% in Mathematics 30-1, or successful completion (50% or better) "
+        "of Mathematics 31, or a minimum grade of C- in MATH 099, or successful completion "
+        "of the MATH 114 gateway exam."
+    )
+    assert evaluate_ast(ast_math_114, {"MATH 099": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_math_114, {"MATH 099": "D"})["satisfied"] is False
+
+
+def test_declined_at_least_n_clauses_never_leak_single_options():
+    ast_or_three = parse_prereq_to_ast("STAT 151 or three of CMPT 101 or CMPT 103.")
+    assert evaluate_ast(ast_or_three, {"CMPT 103": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_or_three, {"STAT 151": "D"})["satisfied"] is True
+
+    ast_or_lvl = parse_prereq_to_ast(
+        "CMPT 200 or two of the following: a 200-level CMPT course or a 200-level MATH course."
+    )
+    assert evaluate_ast(ast_or_lvl, {"MATH 200": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_or_lvl, {"CMPT 200": "D"})["satisfied"] is True
+
+    for raw, probe in [
+        ("Three of the following; CMPT 101; or CMPT 103.", {"CMPT 101": "A"}),
+        (
+            "Two of the following; a 200-level CMPT course; or a 200-level MATH course.",
+            {"CMPT 200": "A"},
+        ),
+        ("0 of CMPT 101 or CMPT 103.", {"CMPT 103": "A"}),
+        ("10 of CMPT 101 or CMPT 103.", {"CMPT 103": "A"}),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, probe)["satisfied"] is False
