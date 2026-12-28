@@ -1300,3 +1300,78 @@ def test_at_least_n_bounds_and_word_counts_and_quantifier_rule_grouping():
     assert parse_prereq_to_ast(
         "CMPT 103 with a minimum grade of B or above and CMPT 200"
     ) == logic("AND", course("CMPT 103", "B"), course("CMPT 200", "D"))
+
+
+def test_dept_lists_before_parens_and_bare_dept_rejection():
+    ast_or = parse_prereq_to_ast("6 credits of ANTH or SOCI (not including ANTH 101)")
+    assert ast_or == credit_check(6.0, ["ANTH", "SOCI"], exclude=["ANTH 101"])
+    assert evaluate_ast(ast_or, {"ANTH 101": "A", "ANTH 102": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_or, {"SOCI 100": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_or, {"ANTH 102": "A", "SOCI 100": "A"})["satisfied"] is True
+
+    ast_and = parse_prereq_to_ast("6 credits of ANTH and SOCI (not including ANTH 101)")
+    assert ast_and == credit_check(6.0, ["ANTH", "SOCI"], exclude=["ANTH 101"])
+    assert evaluate_ast(ast_and, {"ANTH 101": "A", "ANTH 102": "A"})["satisfied"] is False
+
+    ast_lvl = parse_prereq_to_ast("any 200-level ANTH or SOCI (not including ANTH 201)")
+    assert ast_lvl == level_check(["ANTH", "SOCI"], 200, 299, exclude=["ANTH 201"])
+    assert evaluate_ast(ast_lvl, {"SOCI 100": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_lvl, {"ANTH 201": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_lvl, {"SOCI 205": "A"})["satisfied"] is True
+
+    assert parse_prereq_to_ast("SOCI (not including ANTH 101)")["node_type"] == "MANUAL_APPROVAL"
+
+    # Inverted and article-less multi-department phrases
+    assert parse_prereq_to_ast("a 100-level course in ANTH or SOCI") == level_check(
+        ["ANTH", "SOCI"], 100, 199
+    )
+    assert parse_prereq_to_ast("300-level CMPT or ENGL courses") == level_check(
+        ["CMPT", "ENGL"], 300, 399
+    )
+
+
+def test_truncated_level_fragments_multi_level_chains_range_or_higher_and_zero_level():
+    ast_3lvl = parse_prereq_to_ast(
+        "Minimum grade of C- in a 200-level or 300-level or 400-level CMPT course."
+    )
+    assert ast_3lvl == level_check(["CMPT"], 200, 499, 1, "C-")
+    assert evaluate_ast(ast_3lvl, {"ENGL 201": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_3lvl, {"CMPT 401": "C-"})["satisfied"] is True
+
+    for raw in [
+        "Minimum grade of C- in a 200-level or upper-level CMPT course.",
+        "Minimum grade of C- in a 200-level or senior CMPT course.",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert evaluate_ast(ast, {"ENGL 201": "A"})["satisfied"] is False
+
+    ast_and_lvl = parse_prereq_to_ast(
+        "Minimum grade of C- in a 200-level and a 300-level CMPT course."
+    )
+    assert evaluate_ast(ast_and_lvl, {"ENGL 201": "A", "CMPT 305": "A"})["satisfied"] is False
+
+    ast_cr_3lvl = parse_prereq_to_ast(
+        "6 credits of 200-level or 300-level or 400-level CMPT courses."
+    )
+    assert ast_cr_3lvl == credit_check(6.0, ["CMPT"], 200, 499)
+    assert evaluate_ast(ast_cr_3lvl, {"ENGL 201": "A", "ENGL 202": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_cr_3lvl, {"CMPT 401": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_cr_3lvl, {"CMPT 201": "D", "CMPT 401": "D"})["satisfied"] is True
+
+    ast_cr_senior = parse_prereq_to_ast("6 credits of 200-level or senior CMPT courses.")
+    assert evaluate_ast(ast_cr_senior, {"ENGL 201": "A", "ENGL 202": "A"})["satisfied"] is False
+
+    ast_range_higher_lvl = parse_prereq_to_ast(
+        "Minimum grade of C- in a 200-level or 300-level or higher CMPT course."
+    )
+    assert ast_range_higher_lvl == level_check(["CMPT"], 200, 999, 1, "C-")
+    assert evaluate_ast(ast_range_higher_lvl, {"CMPT 401": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_range_higher_lvl, {"ENGL 301": "A"})["satisfied"] is False
+
+    assert parse_prereq_to_ast(
+        "6 credits of 200-level or 300-level or higher CMPT courses."
+    ) == credit_check(6.0, ["CMPT"], 200, 999)
+
+    # 000-level must never parse as LEVEL_CHECK or CREDIT_CHECK
+    assert parse_prereq_to_ast("a 000-level CMPT course")["node_type"] == "MANUAL_APPROVAL"
+    assert parse_prereq_to_ast("6 credits of 000-level CMPT courses")["node_type"] == "MANUAL_APPROVAL"
