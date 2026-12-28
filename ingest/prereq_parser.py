@@ -396,15 +396,18 @@ def normalize_prereq_str(raw_txt: str) -> str:
     )
 
     # 5c. Group N-of-M course lists before converting remaining commas to implicit AND.
-    text = _group_at_least_n(text)
+    text, declined_placeholders = _group_at_least_n_with_protection(text)
 
     # 6. Convert remaining standard commas between courses/groups to 'and' (Implicit AND),
     # keeping trailing parenthesized exclusions attached to the preceding expression.
     text = re.sub(
-        rf"(\b{COURSE_CODE_PATTERN}|\))\s*,\s*(?=\b{COURSE_CODE_PATTERN}|\((?!\s*(?i:{EXCLUSION_KEYWORD_PATTERN})\b)|(?i:at\s+least\s+{AT_LEAST_N_COUNT_PATTERN}\s+of\s*\())",
+        rf"(\b{COURSE_CODE_PATTERN}|\))\s*,\s*(?=\b{COURSE_CODE_PATTERN}|\((?!\s*(?i:{EXCLUSION_KEYWORD_PATTERN})\b)|(?i:at\s+least\s+{AT_LEAST_N_COUNT_PATTERN}\s+of\s*\()|__DECLINED_AT_LEAST_\d+__)",
         r"\1 and ",
         text,
     )
+
+    for token, replacement in declined_placeholders:
+        text = text.replace(token, replacement)
 
     # 7. Clean up extra spaces
     text = re.sub(r"\s+", " ", text).strip()
@@ -799,9 +802,36 @@ def _protect_unparsed_grade_clauses(text: str) -> str:
     return "".join(out)
 
 
-def _group_at_least_n(text: str) -> str:
-    """Normalize N-of-M course lists into 'at least N of (C1 or C2 or ...)', wrapping declined ones."""
+def _is_declined_at_least_n(expr: str) -> bool:
+    if not AT_LEAST_N_PREFIX_RE.match(expr):
+        return False
+    paren_match = AT_LEAST_N_PAREN_START_RE.match(expr)
+    if not paren_match:
+        return True
+    open_idx = paren_match.end() - 1
+    depth = 0
+    close_idx = -1
+    for idx in range(open_idx, len(expr)):
+        ch = expr[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                close_idx = idx
+                break
+    if close_idx == -1:
+        return True
+    after = expr[close_idx + 1:].strip()
+    if not after or after == "." or re.match(r"^(?:and\b|;\s*(?!or\b))", after, re.IGNORECASE):
+        return False
+    return True
+
+
+def _group_at_least_n_with_protection(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Normalize N-of-M course lists into 'at least N of (C1 or C2 or ...)', protecting declined ones."""
     out = []
+    placeholders: list[tuple[str, str]] = []
     i = 0
     item_re = re.compile(rf"^(?:{GRADE_TOKEN_PATTERN}\s+(?i:in)\s+)?{COURSE_CODE_PATTERN}")
     sep_before_or_re = re.compile(r"^\s*(?:,\s*(?i:or)\b|\b(?i:or)\b|,)\s*")
@@ -815,16 +845,37 @@ def _group_at_least_n(text: str) -> str:
 
         count = _parse_number_or_word(match.group(1))
         j = match.end()
-        if text[j:].lstrip().startswith("("):
-            out.append(text[i:match.end()])
-            i = match.end()
-            continue
+        starts_with_paren = text[j:].lstrip().startswith("(")
+        if starts_with_paren:
+            paren_match = AT_LEAST_N_PAREN_START_RE.match(text[i:])
+            if paren_match:
+                open_idx = i + paren_match.end() - 1
+                depth = 0
+                close_idx = -1
+                for idx in range(open_idx, len(text)):
+                    ch = text[idx]
+                    if ch == "(":
+                        depth += 1
+                    elif ch == ")":
+                        depth -= 1
+                        if depth == 0:
+                            close_idx = idx
+                            break
+                if close_idx != -1:
+                    after_close = text[close_idx + 1:]
+                    if re.match(
+                        r"^\s*(?:$|[.;)]|\band\b)", after_close, re.IGNORECASE
+                    ) and not re.match(r"^\s*;\s*or\b", after_close, re.IGNORECASE):
+                        out.append(text[i : close_idx + 1])
+                        i = close_idx + 1
+                        continue
 
         accepted = False
-        items: list[str] = []
-        seen_or = False
-        end_pos = j
-        if count is not None and count > 0:
+        if not starts_with_paren and count is not None and count > 0:
+            items: list[str] = []
+            seen_or = False
+            rejected_continuation = False
+            end_pos = j
             pos = j
             while pos < len(text):
                 while pos < len(text) and text[pos].isspace():
@@ -848,30 +899,39 @@ def _group_at_least_n(text: str) -> str:
                     break
                 next_start = pos + sep_match.end()
                 if not item_re.match(text[next_start:]):
+                    rejected_continuation = True
                     end_pos = pos
                     break
                 if re.search(r"\bor\b", sep_match.group(0), re.IGNORECASE):
                     seen_or = True
                 pos = next_start
 
+            clean_end = bool(
+                re.match(r"^\s*(?:$|[.;),]|and\b)", text[end_pos:], re.IGNORECASE)
+            )
             and_follow = re.match(r"^\s*(?:,\s*)?\band\b\s*", text[end_pos:], re.IGNORECASE)
-            and_course_follows = bool(
-                and_follow and item_re.match(text[end_pos + and_follow.end():])
+            after_and = text[end_pos + and_follow.end():].lstrip() if and_follow else ""
+            and_option_follows = bool(
+                and_follow
+                and (
+                    item_re.match(after_and)
+                    or after_and.startswith("(")
+                    or _has_parseable_rule(after_and)
+                )
             )
             accepted = (
-                len(items) >= 2
+                not rejected_continuation
+                and clean_end
+                and len(items) >= 2
                 and len(items) >= count
-                and not (not seen_or and len(items) == count and and_course_follows)
+                and not (not seen_or and len(items) == count and and_option_follows)
             )
 
         if accepted:
             out.append(f"at least {count} of ({' or '.join(items)})")
             i = end_pos
-        elif re.search(r"\(\s*$", text[:i]):
-            out.append(text[i:match.end()])
-            i = match.end()
         else:
-            # Wrap declined N-of-M clause so ';', 'or', and options cannot leak out as top-level OR.
+            # Wrap declined N-of-M clause and protect commas from Step 6 implicit-AND conversion.
             k = j
             rel_depth = 0
             declined_end = len(text)
@@ -901,10 +961,21 @@ def _group_at_least_n(text: str) -> str:
             trailing_ws_len = len(raw_span) - len(raw_span.rstrip())
             trailing_ws = raw_span[len(raw_span) - trailing_ws_len:] if trailing_ws_len else ""
             trimmed = raw_span.strip()
-            out.append(f"({trimmed}){trailing_ws}")
+            token = f"__DECLINED_AT_LEAST_{len(placeholders)}__"
+            already_wrapped = bool(re.search(r"\(\s*$", text[:i]))
+            placeholders.append((token, trimmed if already_wrapped else f"({trimmed})"))
+            out.append(f"{token}{trailing_ws}")
             i = declined_end
 
-    return "".join(out)
+    return "".join(out), placeholders
+
+
+def _group_at_least_n(text: str) -> str:
+    """Normalize N-of-M course lists into 'at least N of (C1 or C2 or ...)', wrapping declined ones."""
+    grouped, placeholders = _group_at_least_n_with_protection(text)
+    for token, replacement in placeholders:
+        grouped = grouped.replace(token, replacement)
+    return grouped
 
 
 def _preprocess_for_ast(text: str) -> str:
@@ -1267,7 +1338,7 @@ def _parse_expr(
         return make_course_node(expr)
 
     # Guard declined N-of-M lists and unparsed leading grade scopes before semicolon splitting.
-    if AT_LEAST_N_PREFIX_RE.match(expr) and not AT_LEAST_N_PAREN_START_RE.match(expr):
+    if _is_declined_at_least_n(expr):
         return make_course_node(expr)
     if _strip_leading_grade_scope(expr)[0] is None and UNPARSED_LEADING_GRADE_RE.match(expr):
         return make_course_node(expr)
@@ -1341,7 +1412,7 @@ def _parse_expr(
         return _parse_expr(expr, current_grade, ambiguous_state=ambiguous_state)
 
     # Keep declined/unparenthesized N-of-M lists and unparsed grade scopes intact as MANUAL_APPROVAL.
-    if AT_LEAST_N_PREFIX_RE.match(expr) and not AT_LEAST_N_PAREN_START_RE.match(expr):
+    if _is_declined_at_least_n(expr):
         return make_course_node(expr)
     if _strip_leading_grade_scope(expr)[0] is None and UNPARSED_LEADING_GRADE_RE.match(expr):
         return make_course_node(expr)

@@ -1542,3 +1542,42 @@ def test_generalized_exclusions_after_parens_and_slash_exclusions():
         assert parse_prereq_to_ast(raw_slash) == credit_check(
             3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"]
         )
+
+
+def test_at_least_n_partial_prefix_and_leading_paren_fail_closed():
+    for raw, probe in [
+        ("Two of CMPT 101, CMPT 103, or MATH 114 / 115", {"MATH 114": "A"}),
+        ("Two of CMPT 101, CMPT 103, or a minimum grade of B in MATH 114", {"MATH 114": "B"}),
+        ("Two of CMPT 101, CMPT 103, or 3 credits of MATH", {"MATH 114": "A"}),
+        ("Two of CMPT 101, CMPT 103, a 200-level MATH course, or STAT 151", {"STAT 151": "A"}),
+        ("Two of CMPT 101, CMPT 103 with a minimum grade of B, or CMPT 200", {"CMPT 200": "A"}),
+        ("Two of CMPT 101, CMPT 103, and MATH 114 / 115", {"MATH 114": "A"}),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert "__DECLINED_AT_LEAST_" not in json.dumps(ast)
+        assert evaluate_ast(ast, probe)["satisfied"] is False
+
+    for raw, req_course, probe in [
+        ("CMPT 200 and two of CMPT 101, CMPT 103, or MATH 114 / 115", "CMPT 200", {"MATH 114": "A"}),
+        ("STAT 151 and two of CMPT 101, CMPT 103, or a 200-level MATH course", "STAT 151", {"MATH 200": "A"}),
+        ("CMPT 200 and two of CMPT 101 / 103, MATH 114, or STAT 151.", "CMPT 200", {"STAT 151": "A"}),
+        ("CMPT 200 and at least 2 of CMPT 101 / 103, MATH 114, or STAT 151.", "CMPT 200", {"STAT 151": "A"}),
+        ("CMPT 200 and at least 2 of CMPT 101 / 103, MATH 114.", "CMPT 200", {"MATH 114": "A"}),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "AND"
+        assert ast["children"][0] == course(req_course)
+        assert ast["children"][1]["node_type"] == "MANUAL_APPROVAL"
+        assert "__DECLINED_AT_LEAST_" not in json.dumps(ast)
+        assert evaluate_ast(ast, probe)["satisfied"] is False
+
+    for raw, ok_course, bad_probe in [
+        ("CMPT 200 or two of CMPT 101 / 103, MATH 114, or STAT 151.", "CMPT 200", {"STAT 151": "A"}),
+        ("STAT 151 or two of (CMPT 101 or CMPT 103) or STAT 252", "STAT 151", {"STAT 252": "A"}),
+        ("STAT 151 or at least 2 of (CMPT 101 or CMPT 103) or STAT 252", "STAT 151", {"STAT 252": "A"}),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert "__DECLINED_AT_LEAST_" not in json.dumps(ast)
+        assert evaluate_ast(ast, bad_probe)["satisfied"] is False
+        assert evaluate_ast(ast, {ok_course: "D"})["satisfied"] is True
