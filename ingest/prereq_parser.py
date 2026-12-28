@@ -30,7 +30,37 @@ EXCLUSION_COURSE_LIST_RE = re.compile(
     rf"^\s*{COURSE_CODE_PATTERN}"
     rf"(?:\s*(?:,\s*(?i:and|or)\b|,|/|\b(?i:and|or)\b)\s*{COURSE_CODE_PATTERN})*\s*\.?\s*$"
 )
-NOT_INCLUDING_RE = re.compile(r"\bnot\s+including\b", re.IGNORECASE)
+EXCLUSION_KEYWORD_PATTERN = r"(?:not\s+including|excluding|except(?:\s+for)?|other\s+than)"
+EXCLUSION_START_RE = re.compile(rf"\b{EXCLUSION_KEYWORD_PATTERN}\b", re.IGNORECASE)
+PAREN_EXCLUSION_START_RE = re.compile(
+    rf"^\(\s*{EXCLUSION_KEYWORD_PATTERN}\b", re.IGNORECASE
+)
+PAREN_EXCL_OPEN_RE = re.compile(
+    rf",?\s*\(\s*{EXCLUSION_KEYWORD_PATTERN}\b", re.IGNORECASE
+)
+UNPAREN_EXCL_RE = re.compile(
+    rf",?\s*\b{EXCLUSION_KEYWORD_PATTERN}\s+([^.;)]+)", re.IGNORECASE
+)
+
+
+def _normalize_exclusion_inner(inner: str) -> str:
+    """Unwrap slash-expanded '(C1 or C2)' course groups inside exclusion lists."""
+    updated = inner
+    while True:
+        next_updated = re.sub(
+            r"\(([^()]+)\)",
+            lambda m: m.group(1).strip()
+            if EXCLUSION_COURSE_LIST_RE.fullmatch(m.group(1).strip())
+            else m.group(0),
+            updated,
+        )
+        if next_updated == updated:
+            return updated
+        updated = next_updated
+
+
+def _is_valid_exclusion_course_list(text: str) -> bool:
+    return bool(EXCLUSION_COURSE_LIST_RE.fullmatch(_normalize_exclusion_inner(text)))
 STANDALONE_PREREQ_START_RE = re.compile(
     r"^(?:(?:a|an|any|one|two|three|four|five|six|\d+(?:\.\d+)?)\s+(?:[1-9]00\b|credits?\b)"
     r"|completion\s+of\b|minimum\s+(?:grades?\s+of|of)\b|at\s+least\s+)",
@@ -251,7 +281,17 @@ def _group_quantifiers(text: str) -> str:
                 rel_depth -= 1
                 j += 1
             elif rel_depth == 0:
-                if ch in ";,":
+                if ch == ";":
+                    span_end = j
+                    break
+                if ch == ",":
+                    after_comma = text[j + 1:].lstrip()
+                    if (
+                        PAREN_EXCLUSION_START_RE.match(after_comma)
+                        or EXCLUSION_START_RE.match(after_comma)
+                    ):
+                        j += 1
+                        continue
                     span_end = j
                     break
                 and_match = re.match(r"\band\b", text[j:], re.IGNORECASE)
@@ -344,7 +384,10 @@ def normalize_prereq_str(raw_txt: str) -> str:
     while re.search(serial_or_pattern, text):
         text = re.sub(serial_or_pattern, r"\1 or ", text)
 
-    # 5a. Preserve quantifier grouping ("one of", "any of", "either of", "either")
+    # 5a. Wrap unparenthesized exclusion clauses before quantifier grouping and comma->AND.
+    text = _protect_exclusions(text)
+
+    # 5b. Preserve quantifier grouping ("one of", "any of", "either of", "either")
     text = _group_quantifiers(text)
     text = re.sub(
         rf"(?i:\bboth)\s+(?={COURSE_CODE_PATTERN}\b|\()",
@@ -352,15 +395,13 @@ def normalize_prereq_str(raw_txt: str) -> str:
         text,
     )
 
-    # 5b. Group N-of-M course lists before converting remaining commas to implicit AND.
+    # 5c. Group N-of-M course lists before converting remaining commas to implicit AND.
     text = _group_at_least_n(text)
 
-    # 5c. Wrap unparenthesized 'not including ...' spans before converting commas to implicit AND.
-    text = _protect_exclusions(text)
-
-    # 6. Convert remaining standard commas between courses/groups to 'and' (Implicit AND)
+    # 6. Convert remaining standard commas between courses/groups to 'and' (Implicit AND),
+    # keeping trailing parenthesized exclusions attached to the preceding expression.
     text = re.sub(
-        rf"(\b{COURSE_CODE_PATTERN}|\))\s*,\s*(?=\b{COURSE_CODE_PATTERN}|\(|(?i:at\s+least\s+{AT_LEAST_N_COUNT_PATTERN}\s+of\s*\())",
+        rf"(\b{COURSE_CODE_PATTERN}|\))\s*,\s*(?=\b{COURSE_CODE_PATTERN}|\((?!\s*(?i:{EXCLUSION_KEYWORD_PATTERN})\b)|(?i:at\s+least\s+{AT_LEAST_N_COUNT_PATTERN}\s+of\s*\())",
         r"\1 and ",
         text,
     )
@@ -568,7 +609,7 @@ def _protect_dept_lists(text: str) -> str:
         rf"\s+(?i:credits?\s+(?:of|in))(?:\s+(?i:any(?:\s+combination\s+of)?|university))?(?:\s+{level_unit})?"
         rf")\s+"
         rf"({DEPT_TOKEN_PATTERN}(?!\s*\d{{3}})(?:\s*(?:,\s*(?i:or|and)\b|,|/|\b(?i:or|and)\b)\s*{DEPT_TOKEN_PATTERN}(?!\s*\d{{3}}))+)"
-        rf"(?=\s+(?i:courses?|coursework|not\s+including|and|or)\b|\s*[.,;)(]|\s*$)"
+        rf"(?=\s+(?i:courses?|coursework|{EXCLUSION_KEYWORD_PATTERN}|and|or)\b|\s*[.,;)(]|\s*$)"
     )
 
     def _join_depts(match: re.Match) -> str:
@@ -580,11 +621,11 @@ def _protect_dept_lists(text: str) -> str:
 
 
 def _protect_exclusions(text: str) -> str:
-    """Wrap unparenthesized 'not including ...' clauses in parentheses before comma->AND."""
+    """Wrap unparenthesized exclusion clauses in parentheses before quantifier/comma processing."""
     out: list[str] = []
     i = 0
     while i < len(text):
-        match = NOT_INCLUDING_RE.search(text, i)
+        match = EXCLUSION_START_RE.search(text, i)
         if not match:
             out.append(text[i:])
             break
@@ -595,6 +636,7 @@ def _protect_exclusions(text: str) -> str:
             continue
 
         out.append(text[i:start])
+        kw = match.group(0)
         j = match.end()
         rel_depth = 0
         seen_or = False
@@ -618,7 +660,7 @@ def _protect_exclusions(text: str) -> str:
                     next_start = text[j + 1:].lstrip()
                     if (
                         seen_or
-                        and EXCLUSION_COURSE_LIST_RE.fullmatch(text[match.end():j].strip())
+                        and _is_valid_exclusion_course_list(text[match.end():j].strip())
                         and (
                             re.match(rf"^{COURSE_CODE_PATTERN}", next_start)
                             or next_start.startswith("(")
@@ -639,12 +681,12 @@ def _protect_exclusions(text: str) -> str:
                         so_far = text[match.end():j].strip()
                         after_or = text[j + or_match.end():].lstrip()
                         if (
-                            EXCLUSION_COURSE_LIST_RE.fullmatch(so_far)
+                            _is_valid_exclusion_course_list(so_far)
                             and STANDALONE_PREREQ_START_RE.match(after_or)
                         ):
                             span_end = j
                             break
-                        if EXCLUSION_COURSE_LIST_RE.fullmatch(so_far):
+                        if _is_valid_exclusion_course_list(so_far):
                             seen_or = True
                         j += or_match.end()
                         continue
@@ -657,7 +699,7 @@ def _protect_exclusions(text: str) -> str:
         trailing_ws = raw_span[len(raw_span) - trailing_ws_len:] if trailing_ws_len else ""
         trimmed = raw_span.strip()
         if trimmed:
-            out.append(f"(not including {trimmed}){trailing_ws}")
+            out.append(f"({kw} {trimmed}){trailing_ws}")
         else:
             out.append(text[start:span_end])
         i = span_end
@@ -887,19 +929,46 @@ def _parse_number_or_word(token: str) -> int | None:
 def _extract_exclusions(expr: str) -> tuple[list[str], str] | None:
     excl: list[str] = []
     cleaned = expr
-    for pat in (
-        r",?\s*\(\s*(?i:not\s+including)\s+([^)]+)\)",
-        r",?\s*\b(?i:not\s+including)\s+([^.;)]+)",
-    ):
-        for match in re.finditer(pat, cleaned):
-            inner = match.group(1)
-            if not EXCLUSION_COURSE_LIST_RE.fullmatch(inner):
-                return None
-            codes = [f"{c.group(1)} {c.group(2)}" for c in COURSE_CODE_RE.finditer(inner)]
-            if not codes:
-                return None
-            excl.extend(codes)
-        cleaned = re.sub(pat, "", cleaned)
+
+    # Pass 1: balanced-paren exclusion groups (handles slash-expanded inner parens).
+    while True:
+        match = PAREN_EXCL_OPEN_RE.search(cleaned)
+        if not match:
+            break
+        open_paren = cleaned.index("(", match.start())
+        depth = 0
+        close_idx = -1
+        for idx in range(open_paren, len(cleaned)):
+            ch = cleaned[idx]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    close_idx = idx
+                    break
+        if close_idx == -1:
+            return None
+        inner = cleaned[match.end():close_idx]
+        if not _is_valid_exclusion_course_list(inner):
+            return None
+        codes = [f"{c.group(1)} {c.group(2)}" for c in COURSE_CODE_RE.finditer(inner)]
+        if not codes:
+            return None
+        excl.extend(codes)
+        cleaned = cleaned[:match.start()] + " " + cleaned[close_idx + 1:]
+
+    # Pass 2: any remaining unparenthesized exclusion spans.
+    for match in UNPAREN_EXCL_RE.finditer(cleaned):
+        inner = match.group(1)
+        if not _is_valid_exclusion_course_list(inner):
+            return None
+        codes = [f"{c.group(1)} {c.group(2)}" for c in COURSE_CODE_RE.finditer(inner)]
+        if not codes:
+            return None
+        excl.extend(codes)
+    cleaned = UNPAREN_EXCL_RE.sub("", cleaned)
+
     return _dedupe_preserve_order(excl), re.sub(r"\s+", " ", cleaned).strip()
 
 

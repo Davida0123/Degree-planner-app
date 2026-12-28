@@ -1472,3 +1472,73 @@ def test_declined_at_least_n_clauses_never_leak_single_options():
         ast = parse_prereq_to_ast(raw)
         assert ast["node_type"] == "MANUAL_APPROVAL"
         assert evaluate_ast(ast, probe)["satisfied"] is False
+
+
+def test_generalized_exclusions_after_parens_and_slash_exclusions():
+    # Must-Fix #4: excluding / except / other than never leak excluded courses into OR
+    for raw in [
+        "3 credits of ENGL, excluding ENGL 108 or ENGL 111",
+        "3 credits of ENGL, except ENGL 108 or ENGL 111",
+        "3 credits of ENGL, other than ENGL 108 or ENGL 111",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast == credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"])
+        assert evaluate_ast(ast, {"ENGL 111": "A"})["satisfied"] is False
+        assert evaluate_ast(ast, {"ENGL 205": "A"})["satisfied"] is True
+
+    ast_excl_lvl = parse_prereq_to_ast(
+        "a 300-level CMPT course excluding CMPT 310 or CMPT 315"
+    )
+    assert ast_excl_lvl == level_check(["CMPT"], 300, 399, exclude=["CMPT 310", "CMPT 315"])
+    assert evaluate_ast(ast_excl_lvl, {"CMPT 315": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_excl_lvl, {"CMPT 305": "A"})["satisfied"] is True
+
+    ast_excl_mixed = parse_prereq_to_ast(
+        "3 credits of ENGL, excluding creative writing or ENGL 108"
+    )
+    assert ast_excl_mixed["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_excl_mixed, {"ENGL 108": "A"})["satisfied"] is False
+
+    # Should-Fix #1: trailing comma + exclusion stays attached after ')'
+    ast_q1 = parse_prereq_to_ast(
+        "One of CHEM 102 or a 100-level PHYS or MATH course, not including MATH 160."
+    )
+    assert ast_q1 == logic(
+        "OR",
+        course("CHEM 102"),
+        level_check(["PHYS", "MATH"], 100, 199, exclude=["MATH 160"]),
+    )
+    assert evaluate_ast(ast_q1, {"CHEM 102": "A"})["satisfied"] is True
+    assert evaluate_ast(ast_q1, {"MATH 160": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_q1, {"PHYS 101": "A"})["satisfied"] is True
+
+    ast_q2 = parse_prereq_to_ast(
+        "One of a 100-level PHYS or MATH course, not including MATH 160."
+    )
+    assert ast_q2 == level_check(["PHYS", "MATH"], 100, 199, exclude=["MATH 160"])
+    assert evaluate_ast(ast_q2, {"PHYS 101": "A"})["satisfied"] is True
+    assert evaluate_ast(ast_q2, {"MATH 160": "A"})["satisfied"] is False
+
+    ast_p = parse_prereq_to_ast(
+        "Minimum grade of C- in (a 300-level CMPT course), not including CMPT 310."
+    )
+    assert ast_p == level_check(["CMPT"], 300, 399, 1, "C-", ["CMPT 310"])
+    assert evaluate_ast(ast_p, {"CMPT 305": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_p, {"CMPT 310": "A"})["satisfied"] is False
+
+    ast_double = parse_prereq_to_ast(
+        "3 credits of ENGL (not including ENGL 108), not including ENGL 111."
+    )
+    assert ast_double == credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"])
+    assert evaluate_ast(ast_double, {"ENGL 201": "A"})["satisfied"] is True
+    assert evaluate_ast(ast_double, {"ENGL 108": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_double, {"ENGL 111": "A"})["satisfied"] is False
+
+    # Should-Fix #3: slash-separated exclusions
+    for raw_slash in [
+        "3 credits of ENGL not including ENGL 108 / 111",
+        "3 credits of ENGL (not including ENGL 108 / ENGL 111)",
+    ]:
+        assert parse_prereq_to_ast(raw_slash) == credit_check(
+            3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"]
+        )
