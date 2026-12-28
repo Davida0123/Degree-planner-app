@@ -20,7 +20,7 @@ COURSE_CODE_RE = re.compile(
 GRADE_TOKEN_PATTERN = r"(?:CR|[A-C][+-]?|D\+?)"
 GRADE_CAPTURE_PATTERN = r"(CR|[A-C][+-]?|D\+?)"
 GRADE_TAG_RE = re.compile(rf"__GRADE_{GRADE_CAPTURE_PATTERN}__")
-TOP_LEVEL_OR_RE = r"\bor\b(?!\s+(?:better|higher|above)\b)"
+TOP_LEVEL_OR_RE = r"\bor\b(?!\s+(?:better|higher|above|greater)\b)"
 AT_LEAST_N_COUNT_PATTERN = r"(?:zero|two|three|four|five|six|seven|eight|nine|ten|0|[2-9]|\d{2,})"
 AT_LEAST_N_PAREN_START_RE = re.compile(
     rf"^\s*at\s+least\s+({AT_LEAST_N_COUNT_PATTERN})\s+of\s*\(",
@@ -106,29 +106,38 @@ def _normalize_dashes(text: str) -> str:
 # Case-insensitive keywords, case-sensitive grade letter [A-C][+-]? / D+? or CR so lowercase "a" is never a grade.
 LEADING_GRADE_FULL_RE = re.compile(
     r"^(?:[Aa]\s+)?"
-    r"(?:[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]"
+    r"(?:[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Gg][Rr][Aa][Dd][Ee][Ss]?(?:\s+[Oo][Ff])?"
     r"|[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]\s+[Aa][Tt]\s+[Ll][Ee][Aa][Ss][Tt]"
     r"|[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]"
     r"|[Aa][Tt]\s+[Ll][Ee][Aa][Ss][Tt](?:\s+[Aa])?"
     r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Oo][Ff]"
     r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm])\s+"
     + GRADE_CAPTURE_PATTERN
-    + r"(?:\s+(?i:or\s+(?:better|higher|above)))?"
+    + r"(?:\s+(?i:or\s+(?:better|higher|above|greater)))?"
     + r"\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
 )
 LEADING_GRADE_SHORT_RE = re.compile(
     r"^(?:[Aa]\s+)?"
     + GRADE_CAPTURE_PATTERN
-    + r"(?:\s+(?i:or\s+(?:better|higher|above)))?"
+    + r"(?:\s+(?i:or\s+(?:better|higher|above|greater)))?"
     + r"\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
 )
-_UNPARSED_GRADE_CORE = (
-    r"(?:(?:a\s+)?(?:minimum\s+grades?\s+of|grades?\s+of\s+at\s+least|grades?\s+of|at\s+least(?:\s+a)?|minimum\s+of|minimum)\s+[^\s;,()]+(?:\s+percent)?(?:\s+or\s+(?:better|higher|above))?"
-    r"|(?:a\s+)?(?:[A-Za-z][+-]{1,2}|\d+(?:\.\d+)?%)(?:\s+or\s+(?:better|higher|above))?)"
-    r"\s+(?:in|for)\s+"
+_UNPARSED_GRADE_COMP = (
+    r"(?i:or\s+(?:better|higher|above|greater|equivalent|more|passing|comparable))"
 )
-UNPARSED_LEADING_GRADE_RE = re.compile(rf"^{_UNPARSED_GRADE_CORE}", re.IGNORECASE)
-LEADING_GRADE_ANY_RE = re.compile(rf"\b{_UNPARSED_GRADE_CORE}", re.IGNORECASE)
+_UNPARSED_GRADE_CORE = (
+    r"(?:(?:(?i:a)\s+)?(?:(?i:minimum\s+grades?(?:\s+of)?|grades?\s+of\s+at\s+least|grades?\s+of))\s+"
+    r"(?:(?!\b(?i:in|for|credits?|courses?|level)\b)[^\s;,()])+(?:\s+(?!\b(?i:in|for|credits?|courses?|level)\b)[^\s;,()]+){0,4}"
+    r"|(?:(?i:a)\s+)?(?:(?i:at\s+least(?:\s+a)?|minimum(?:\s+of)?))\s+"
+    r"(?:[A-Za-z][+-]{1,2}|[A-F]\s+(?i:plus|minus)|\d+(?:\.\d+)?(?:\s*%|\s+(?i:percent|per\s+cent))|(?:CR|[A-F][+-]?))"
+    rf"(?:\s+{_UNPARSED_GRADE_COMP})?"
+    r"|(?:(?i:a)\s+)?(?:[A-Za-z][+-]{1,2}|[A-F]\s+(?i:plus|minus)|\d+(?:\.\d+)?(?:\s*%|\s+(?i:percent|per\s+cent))"
+    rf"|(?:CR|[A-F][+-]?)\s+{_UNPARSED_GRADE_COMP})"
+    rf"(?:\s+{_UNPARSED_GRADE_COMP})?)"
+    r"\s+(?i:in|for)\s+"
+)
+UNPARSED_LEADING_GRADE_RE = re.compile(rf"^{_UNPARSED_GRADE_CORE}")
+LEADING_GRADE_ANY_RE = re.compile(rf"\b{_UNPARSED_GRADE_CORE}")
 LEADING_CREDIT_IN_RE = re.compile(
     r"^(?:[Aa]\s+)?[Cc][Rr][Ee][Dd][Ii][Tt]\s+[Ii][Nn]\s+"
 )
@@ -137,7 +146,7 @@ TRAILING_GRADE_RE = re.compile(
     r"(?:(?i:with\s+(?:a\s+)?(?:minimum\s+)?grade\s+of\s+)"
     r"|(?i:with\s+(?:a\s+)?))"
     + GRADE_CAPTURE_PATTERN
-    + r"(?:\s+(?i:or\s+(?:better|higher|above)))?"
+    + r"(?:\s+(?i:or\s+(?:better|higher|above|greater)))?"
     r"(?=\s|$|[),;.])"
 )
 EDITORIAL_NOTE_START_RE = re.compile(r"\(\s*Note\s*:", re.IGNORECASE)
@@ -281,6 +290,43 @@ def _strip_outer_parens(text: str) -> str:
     return cleaned
 
 
+def _has_upcoming_semi_or(text: str, start_semi: int) -> bool:
+    """Return True if semicolon segments after `start_semi` form a parseable list ending in '; or'."""
+    k = start_semi + 1
+    rel_depth = 0
+    seg_start = k
+    segments: list[str] = []
+    while k < len(text):
+        ch = text[k]
+        if ch == "(":
+            rel_depth += 1
+        elif ch == ")":
+            if rel_depth == 0:
+                break
+            rel_depth -= 1
+        elif rel_depth == 0:
+            if ch == ".":
+                break
+            if ch == ";":
+                segments.append(text[seg_start:k].strip())
+                if re.match(r"^\s*and\b", text[k + 1:], re.IGNORECASE):
+                    seg_start = k
+                    break
+                seg_start = k + 1
+        k += 1
+    if seg_start < k:
+        tail = text[seg_start:k].strip()
+        if tail:
+            segments.append(tail)
+    first_or = next(
+        (idx for idx, seg in enumerate(segments) if re.match(r"^\s*or\b", seg, re.IGNORECASE)),
+        None,
+    )
+    if first_or is None:
+        return False
+    return all(_has_parseable_rule(seg) for seg in segments[: first_or + 1])
+
+
 def _group_quantifiers(text: str) -> str:
     """Wrap 'one of' / 'either' disjunctions in parentheses to preserve precedence."""
     out = []
@@ -294,6 +340,8 @@ def _group_quantifiers(text: str) -> str:
 
         j = match.end()
         rel_depth = 0
+        in_semi_list = False
+        seen_semi_or = False
         span_end = len(text)
         while j < len(text):
             ch = text[j]
@@ -308,6 +356,29 @@ def _group_quantifiers(text: str) -> str:
                 j += 1
             elif rel_depth == 0:
                 if ch == ";":
+                    after_semi = text[j + 1:].lstrip()
+                    if re.match(r"^and\b", after_semi, re.IGNORECASE):
+                        span_end = j
+                        break
+                    if in_semi_list:
+                        if re.match(r"^or\b", after_semi, re.IGNORECASE):
+                            seen_semi_or = True
+                            j += 1
+                            continue
+                        if seen_semi_or:
+                            span_end = j
+                            break
+                        j += 1
+                        continue
+                    if len(split_at_top_level(text[match.end():j], TOP_LEVEL_OR_RE)) > 1:
+                        span_end = j
+                        break
+                    if _has_upcoming_semi_or(text, j):
+                        in_semi_list = True
+                        if re.match(r"^or\b", after_semi, re.IGNORECASE):
+                            seen_semi_or = True
+                        j += 1
+                        continue
                     span_end = j
                     break
                 if ch == ",":
@@ -828,11 +899,7 @@ def _protect_unparsed_grade_clauses(text: str) -> str:
                     after_semi = re.sub(
                         r"^\s*(?:or|and)\b\s*", "", text[j + 1:].lstrip(), flags=re.IGNORECASE
                     )
-                    next_chunk = after_semi.split(";")[0].split(".")[0]
-                    if (
-                        _strip_leading_grade_scope(after_semi)[0] is not None
-                        or not _has_parseable_rule(next_chunk)
-                    ):
+                    if _strip_leading_grade_scope(after_semi)[0] is not None:
                         span_end = j
                         break
                     j += 1
@@ -849,15 +916,7 @@ def _protect_unparsed_grade_clauses(text: str) -> str:
                     or_match = re.match(TOP_LEVEL_OR_RE, text[j:], re.IGNORECASE)
                     if or_match:
                         after_or = text[j + or_match.end():].lstrip()
-                        next_chunk = (
-                            split_at_top_level(after_or, TOP_LEVEL_OR_RE)[0]
-                            .split(";")[0]
-                            .split(".")[0]
-                        )
-                        if (
-                            _strip_leading_grade_scope(after_or)[0] is not None
-                            or not _has_parseable_rule(next_chunk)
-                        ):
+                        if _strip_leading_grade_scope(after_or)[0] is not None:
                             span_end = j
                             break
                         j += or_match.end()
@@ -1148,6 +1207,11 @@ def _parse_at_least_n(
     parts = split_at_top_level(inner, TOP_LEVEL_OR_RE)
     if len(parts) < 2 or count > len(parts):
         return None
+    if ambiguous_state is not None and any(
+        _has_parseable_rule(p) and len(split_at_top_level(p, r"\band\b")) > 1
+        for p in parts
+    ):
+        ambiguous_state["found"] = True
     children = [
         _parse_expr(p, current_grade, ambiguous_state=ambiguous_state) for p in parts
     ]
@@ -1558,8 +1622,16 @@ def _parse_expr(
         later_parts = semi_parts[1:]
         has_semi_or = any(re.match(r"^\s*or\b", p, re.IGNORECASE) for p in later_parts)
         has_semi_and = any(re.match(r"^\s*and\b", p, re.IGNORECASE) for p in later_parts)
+        first_or_idx = next(
+            (idx for idx, p in enumerate(later_parts) if re.match(r"^\s*or\b", p, re.IGNORECASE)),
+            None,
+        )
+        has_trailing_bare_after_semi_or = first_or_idx is not None and any(
+            not re.match(r"^\s*or\b", p, re.IGNORECASE)
+            for p in later_parts[first_or_idx + 1 :]
+        )
 
-        if has_semi_or and has_semi_and:
+        if has_semi_or and (has_semi_and or has_trailing_bare_after_semi_or):
             or_branches = split_at_top_level(expr, r";\s*or\b")
             if len(or_branches) > 1:
                 if ambiguous_state is not None and any(
@@ -1682,7 +1754,7 @@ _CACHED_DEFAULT_OVERRIDES: dict | None = None
 
 
 def _normalize_override_raw_key(raw: str) -> str:
-    text = raw.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    text = _normalize_dashes(raw)
     return re.sub(r"\s+", " ", text.strip()).lower()
 
 

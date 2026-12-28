@@ -67,6 +67,10 @@ NORMALIZER_CASES = [
         "One of the following courses: CMPT 101, CMPT 103, or CMPT 200.",
         "(CMPT 101 or CMPT 103 or CMPT 200).",
     ),
+    (
+        "One of the following: CMPT 101; CMPT 103; or CMPT 200.",
+        "(CMPT 101; CMPT 103; or CMPT 200).",
+    ),
 ]
 
 

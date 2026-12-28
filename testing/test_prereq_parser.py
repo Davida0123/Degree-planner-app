@@ -1711,3 +1711,133 @@ def test_slash_and_omitted_dept_exclusions_and_optional_a_minimum():
         credit_check(3.0, ["ENGL"], exclude=["ENGL 108"]),
         course("CMPT 101", "C-"),
     )
+
+
+def test_leading_grade_variants_fail_closed_and_parse_greater_and_missing_of():
+    for raw, probe in [
+        ("Minimum grade of C- or equivalent in CMPT 101 or CMPT 103", {"CMPT 103": "D"}),
+        ("Minimum grade of 70% in CMPT 101 or equivalent or CMPT 103", {"CMPT 103": "D"}),
+        ("70 percent in CMPT 101 or CMPT 103", {"CMPT 103": "D"}),
+        ("Minimum grade of C minus in CMPT 101 or CMPT 103", {"CMPT 103": "D"}),
+        ("C- or equivalent in CMPT 101 or CMPT 103", {"CMPT 103": "D"}),
+        ("C minus in CMPT 101 or CMPT 103", {"CMPT 103": "D"}),
+        ("Minimum grade of C - in PNRS 311 and PNRS 325", {"PNRS 311": "D", "PNRS 325": "D"}),
+        (
+            "Minimum grade of 70% in CMPT 101 or consent of department or CMPT 103",
+            {"CMPT 103": "D"},
+        ),
+        ("Minimum grade of 70% in CMPT 101; equivalent; or CMPT 103", {"CMPT 103": "D"}),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, probe)["satisfied"] is False
+
+    for raw in [
+        "Minimum grade of C- or greater in CMPT 101 or CMPT 103",
+        "C- or greater in CMPT 101 or CMPT 103",
+        "Minimum grade C- in CMPT 101 or CMPT 103",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast == logic("OR", course("CMPT 101", "C-"), course("CMPT 103", "C-"))
+        assert evaluate_ast(ast, {"CMPT 103": "D"})["satisfied"] is False
+        assert evaluate_ast(ast, {"CMPT 103": "C-"})["satisfied"] is True
+
+    ast_valid_rhs = parse_prereq_to_ast(
+        "Minimum grade of 70% in CMPT 101 or equivalent or a minimum grade of C- in CMPT 103"
+    )
+    assert ast_valid_rhs == logic(
+        "OR",
+        manual("Minimum grade of 70% in CMPT 101 or equivalent"),
+        course("CMPT 103", "C-"),
+    )
+    assert evaluate_ast(ast_valid_rhs, {"CMPT 103": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_valid_rhs, {"CMPT 103": "C-"})["satisfied"] is True
+
+    # Bare "or equivalent" after a course code must still split on OR.
+    assert parse_prereq_to_ast("BIOL 020 or equivalent.") == logic(
+        "OR", course("BIOL 020", "D"), manual("equivalent.")
+    )
+
+
+def test_soft_hyphen_overrides_semicolon_one_of_and_ambiguity_edges():
+    # Should-Fix #1: soft hyphen normalization in by_raw override lookup
+    overrides_plain = {
+        "by_raw": {"a minimum grade of c- in econ 389.": course("ECON 389", "C-")},
+        "by_course": {},
+    }
+    assert parse_prereq_to_ast(
+        "A minimum grade of C\u00ad- in ECON 389.", overrides=overrides_plain
+    ) == course("ECON 389", "C-")
+
+    overrides_soft = {
+        "by_raw": {"a minimum grade of c\u00ad- in econ 389.": course("ECON 389", "C-")},
+        "by_course": {},
+    }
+    assert parse_prereq_to_ast(
+        "A minimum grade of C- in ECON 389.", overrides=overrides_soft
+    ) == course("ECON 389", "C-")
+
+    # Should-Fix #3: semicolon-separated "One of the following: ..."
+    ast_semi_one = parse_prereq_to_ast(
+        "One of the following: CMPT 101; CMPT 103; or CMPT 200."
+    )
+    assert ast_semi_one == logic("OR", course("CMPT 101"), course("CMPT 103"), course("CMPT 200"))
+    assert evaluate_ast(ast_semi_one, {"CMPT 101": "D"})["satisfied"] is True
+
+    assert parse_prereq_to_ast(
+        "Minimum grade of C- in one of the following: CMPT 101; CMPT 103; or CMPT 200."
+    ) == logic(
+        "OR",
+        course("CMPT 101", "C-"),
+        course("CMPT 103", "C-"),
+        course("CMPT 200", "C-"),
+    )
+
+    assert parse_prereq_to_ast(
+        "One of the following: CMPT 101; CMPT 103; or CMPT 200; and STAT 151."
+    ) == logic(
+        "AND",
+        logic("OR", course("CMPT 101"), course("CMPT 103"), course("CMPT 200")),
+        course("STAT 151"),
+    )
+
+    # Preserve CHEM 342: semicolon after an already-ORed quantifier list closes the quantifier
+    assert parse_prereq_to_ast(
+        "Minimum grades of C- in MATH 114 and one of CHEM 232, CHEM 242, or CHEM 261; "
+        "or a C- in both CHEM 102 and PHYS 224."
+    ) == logic(
+        "OR",
+        logic(
+            "AND",
+            course("MATH 114", "C-"),
+            logic(
+                "OR",
+                course("CHEM 232", "C-"),
+                course("CHEM 242", "C-"),
+                course("CHEM 261", "C-"),
+            ),
+        ),
+        logic("AND", course("CHEM 102", "C-"), course("PHYS 224", "C-")),
+    )
+
+    # Should-Fix #4: trailing bare semicolon after "; or" and mixed and/or inside at least N of (...)
+    semi_warnings = []
+    ast_semi_ambig = parse_prereq_to_ast(
+        "CMPT 101; CMPT 103; or CMPT 200; STAT 151.", warnings_out=semi_warnings
+    )
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in semi_warnings)
+    assert evaluate_ast(ast_semi_ambig, {"STAT 151": "A"})["satisfied"] is False
+
+    aln_warnings = []
+    parse_prereq_to_ast(
+        "at least 2 of (CMPT 101 or CMPT 103 and MATH 114 or STAT 151)",
+        warnings_out=aln_warnings,
+    )
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in aln_warnings)
+
+    aln_clear_warnings = []
+    parse_prereq_to_ast(
+        "at least 2 of (CMPT 101 or (CMPT 103 and MATH 114) or STAT 151)",
+        warnings_out=aln_clear_warnings,
+    )
+    assert [w for w in aln_clear_warnings if w["kind"] == "AMBIGUOUS_PRECEDENCE"] == []
