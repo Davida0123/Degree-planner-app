@@ -492,31 +492,49 @@ LEVEL_CHAIN_RE = re.compile(
 
 def _protect_level_ranges(text: str) -> str:
     """Collapse 2+ level 'or' chains into range ('200-400 level') or slash ('100/300-level') tokens."""
-    def _replace_chain(match: re.Match) -> str:
+    out: list[str] = []
+    pos = 0
+    while True:
+        match = LEVEL_CHAIN_RE.search(text, pos)
+        if not match:
+            out.append(text[pos:])
+            break
         if re.search(rf"\b{DEPT_TOKEN_PATTERN}\s+$", text[:match.start()]):
-            return match.group(0)
+            # Skip only the 3-digit course number so any trailing level chain is still processed.
+            out.append(text[pos:match.start() + 3])
+            pos = match.start() + 3
+            continue
+
+        out.append(text[pos:match.start()])
         vals: list[int] = []
+        reversed_range = False
         for tok in re.finditer(r"([1-9]00)(?:\s*-\s*([1-9]00))?", match.group(1)):
             lo = int(tok.group(1))
             if tok.group(2):
                 hi = int(tok.group(2))
-                if lo <= hi:
-                    vals.extend(range(lo, hi + 1, 100))
-                else:
-                    vals.extend([lo, hi])
+                if lo > hi:
+                    reversed_range = True
+                    break
+                vals.extend(range(lo, hi + 1, 100))
             else:
                 vals.append(lo)
-        sorted_unique = sorted(set(vals))
-        if len(sorted_unique) < 2:
-            return match.group(0)
-        if all(
-            sorted_unique[k + 1] == sorted_unique[k] + 100
-            for k in range(len(sorted_unique) - 1)
-        ):
-            return f"{sorted_unique[0]}-{sorted_unique[-1]} level"
-        return f"{'/'.join(str(n) for n in sorted_unique)}-level"
 
-    return LEVEL_CHAIN_RE.sub(_replace_chain, text)
+        if reversed_range:
+            out.append(match.group(0))
+        else:
+            sorted_unique = sorted(set(vals))
+            if len(sorted_unique) < 2:
+                out.append(match.group(0))
+            elif all(
+                sorted_unique[k + 1] == sorted_unique[k] + 100
+                for k in range(len(sorted_unique) - 1)
+            ):
+                out.append(f"{sorted_unique[0]}-{sorted_unique[-1]} level")
+            else:
+                out.append(f"{'/'.join(str(n) for n in sorted_unique)}-level")
+        pos = match.end()
+
+    return "".join(out)
 
 
 def _protect_dept_lists(text: str) -> str:
@@ -793,7 +811,7 @@ def _parse_credit_check(expr: str, current_grade: str) -> dict | None:
     ):
         return None
 
-    body = body.rstrip(".").strip()
+    body = _strip_outer_parens(body.rstrip(".").strip())
     credit_match = re.match(
         r"^(?:(?:completion\s+of|a\s+minimum\s+of|minimum\s+of|at\s+least)\s+)?"
         r"(\d+(?:\.\d+)?|one|two|three|four|five|six|nine|twelve|fifteen|eighteen|twenty|thirty|forty-five|sixty)"
@@ -834,6 +852,8 @@ def _parse_credit_check(expr: str, current_grade: str) -> dict | None:
             re.search(r"\bor\s+(?:higher|above)\b", lvl_match.group(0), re.IGNORECASE)
         )
         min_level = int(lvl_match.group(1))
+        if lvl_match.group(2) and min_level > int(lvl_match.group(2)):
+            return None
         if has_or_higher:
             max_level = 999
         elif lvl_match.group(2):
@@ -885,14 +905,25 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
     ):
         return None
 
-    body = body.rstrip(".").strip()
+    body = _strip_outer_parens(body.rstrip(".").strip())
     if not body:
         return None
 
     # Strip optional leading quantifier/article
     count = 1
     has_lead_or_any = False
-    has_course_word = False
+    has_singular_course = False
+    has_plural_courses = False
+
+    def _record_course_word(word: str | None) -> None:
+        nonlocal has_singular_course, has_plural_courses
+        if not word:
+            return
+        if word.lower() == "courses":
+            has_plural_courses = True
+        else:
+            has_singular_course = True
+
     lead_match = re.match(
         r"^(?:at\s+least\s+)?(?:any\s+)?(one|two|three|four|five|six|a|an|\d+)\s+",
         body,
@@ -924,8 +955,7 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
     )
     if lvl_match:
         has_level = True
-        if lvl_match.group(2):
-            has_course_word = True
+        _record_course_word(lvl_match.group(2))
         lvl_spec = lvl_match.group(1)
         has_or_higher = bool(
             re.search(r"\bor\s+(?:higher|above)\b", lvl_match.group(0), re.IGNORECASE)
@@ -933,13 +963,16 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
         if "/" in lvl_spec:
             discrete_levels = [int(lv) for lv in lvl_spec.split("/")]
             discrete_open_ended = has_or_higher
-        elif has_or_higher:
-            min_level = int(re.split(r"\s*-\s*", lvl_spec, maxsplit=1)[0])
-            max_level = 999
         elif "-" in lvl_spec:
             lo_s, hi_s = re.split(r"\s*-\s*", lvl_spec, maxsplit=1)
-            min_level = int(lo_s)
-            max_level = int(hi_s) + 99
+            lo_lvl, hi_lvl = int(lo_s), int(hi_s)
+            if lo_lvl > hi_lvl:
+                return None
+            min_level = lo_lvl
+            max_level = 999 if has_or_higher else hi_lvl + 99
+        elif has_or_higher:
+            min_level = int(lvl_spec)
+            max_level = 999
         else:
             min_level = int(lvl_spec)
             max_level = min_level + 99
@@ -948,8 +981,7 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
     # Handle "a 100-level course in ANTH" vs "a 300-level CMPT course" vs "any CMPT/ENGL course"
     in_match = re.match(r"^(?:(courses?)\s+)?(?:in|of)\s+", body, re.IGNORECASE)
     if in_match:
-        if in_match.group(1):
-            has_course_word = True
+        _record_course_word(in_match.group(1))
         body = body[in_match.end():].strip()
     departments: list[str] = []
     dept_match = re.match(rf"^({DEPT_TOKEN_PATTERN}(?:/{DEPT_TOKEN_PATTERN})*)\b(.*)$", body)
@@ -957,9 +989,12 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
         departments = dept_match.group(1).split("/")
         body = dept_match.group(2).strip()
 
-    if re.match(r"^courses?\b", body, re.IGNORECASE):
-        has_course_word = True
-        body = re.sub(r"^courses?\b", "", body, flags=re.IGNORECASE).strip()
+    trailing_course_match = re.match(r"^(courses?)\b", body, re.IGNORECASE)
+    if trailing_course_match:
+        _record_course_word(trailing_course_match.group(1))
+        body = body[trailing_course_match.end():].strip()
+
+    has_course_word = has_singular_course or has_plural_courses
     if body:
         return None
     if not has_level and not departments:
@@ -967,6 +1002,10 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
     if has_level and not departments and not has_course_word:
         return None
     if not has_level and departments and not (has_lead_or_any and has_course_word):
+        return None
+    if not has_lead_or_any and not (
+        has_level and departments and has_singular_course and not has_plural_courses
+    ):
         return None
 
     if discrete_levels is not None:

@@ -1325,9 +1325,11 @@ def test_dept_lists_before_parens_and_bare_dept_rejection():
     assert parse_prereq_to_ast("a 100-level course in ANTH or SOCI") == level_check(
         ["ANTH", "SOCI"], 100, 199
     )
-    assert parse_prereq_to_ast("300-level CMPT or ENGL courses") == level_check(
+    assert parse_prereq_to_ast("300-level CMPT or ENGL course") == level_check(
         ["CMPT", "ENGL"], 300, 399
     )
+    assert parse_prereq_to_ast("300-level CMPT or ENGL courses")["node_type"] == "MANUAL_APPROVAL"
+    assert parse_prereq_to_ast("300-level LEGL course.") == level_check(["LEGL"], 300, 399)
 
 
 def test_truncated_level_fragments_multi_level_chains_range_or_higher_and_zero_level():
@@ -1375,3 +1377,28 @@ def test_truncated_level_fragments_multi_level_chains_range_or_higher_and_zero_l
     # 000-level must never parse as LEVEL_CHECK or CREDIT_CHECK
     assert parse_prereq_to_ast("a 000-level CMPT course")["node_type"] == "MANUAL_APPROVAL"
     assert parse_prereq_to_ast("6 credits of 000-level CMPT courses")["node_type"] == "MANUAL_APPROVAL"
+
+
+def test_unquantified_plural_levels_reversed_ranges_and_trailing_level_chains():
+    for raw, probe in [
+        ("6 credits of CMPT or 300-level MATH courses", {"MATH 301": "A"}),
+        ("6 credits of 200-level CMPT or 300-level CMPT courses", {"CMPT 305": "A"}),
+        ("6 credits of CMPT or 300-level courses", {"ENGL 301": "A"}),
+        ("two 200-level CMPT or 300-level MATH courses", {"MATH 301": "A"}),
+        ("two 200-level courses in ANTH or 300-level courses in SOCI", {"SOCI 301": "A"}),
+        ("6 credits of 200-level CMPT or 300-level MATH", {"MATH 301": "A"}),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert evaluate_ast(ast, probe)["satisfied"] is False
+
+    ast_trail = parse_prereq_to_ast("CMPT 200 or 300-level or 400-level MATH course")
+    assert ast_trail == logic("OR", course("CMPT 200"), level_check(["MATH"], 300, 499))
+    assert evaluate_ast(ast_trail, {"MATH 301": "D"})["satisfied"] is True
+    assert evaluate_ast(ast_trail, {"ENGL 301": "A"})["satisfied"] is False
+
+    for bad_range in [
+        "a 300-200 level CMPT course",
+        "6 credits of 300-200 level CMPT courses",
+        "a 300-200 level or higher CMPT course",
+    ]:
+        assert parse_prereq_to_ast(bad_range)["node_type"] == "MANUAL_APPROVAL"
