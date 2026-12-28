@@ -3,11 +3,31 @@ import json
 from pathlib import Path
 import re
 
-COURSE_CODE_RE = re.compile(r"\b([A-Za-z]{3,4})\s+(\d{3})(?![A-Za-z0-9])")
-GRADE_TOKEN_PATTERN = r"(?:CR|[A-D][+-]?)"
-GRADE_TAG_RE = re.compile(r"__GRADE_(CR|[A-D][+-]?)__")
+NON_DEPT_WORDS = frozenset({
+    "AND", "ANY", "ONE", "TWO", "SIX", "TEN",
+    "THE", "FOR", "NOT", "ALL", "NON", "FROM",
+    "WITH", "INTO", "BOTH", "EACH", "PLUS", "OVER",
+    "THAN", "MUST", "HAVE", "BEEN", "THAT", "THIS",
+    "WILL", "ALSO", "ONLY", "MORE", "LESS", "SUCH",
+    "NONE", "OPEN", "CORE", "ARTS", "FINE", "YEAR",
+    "TERM", "FALL", "PASS", "FAIL", "HIGH",
+})
+DEPT_TOKEN_PATTERN = r"(?!(?:" + "|".join(sorted(NON_DEPT_WORDS)) + r")\b)[A-Z]{3,4}"
+COURSE_CODE_PATTERN = rf"{DEPT_TOKEN_PATTERN}\s+\d{{3}}(?![A-Za-z0-9]|\s*-?\s*(?i:level)\b)"
+COURSE_CODE_RE = re.compile(
+    rf"\b({DEPT_TOKEN_PATTERN})\s+(\d{{3}})(?![A-Za-z0-9]|\s*-?\s*(?i:level)\b)"
+)
+GRADE_TOKEN_PATTERN = r"(?:CR|[A-C][+-]?|D\+?)"
+GRADE_CAPTURE_PATTERN = r"(CR|[A-C][+-]?|D\+?)"
+GRADE_TAG_RE = re.compile(rf"__GRADE_{GRADE_CAPTURE_PATTERN}__")
+TOP_LEVEL_OR_RE = r"\bor\b(?!\s+(?:better|higher|above)\b)"
 
-# Case-insensitive keywords, case-sensitive grade letter [A-D][+-]? or CR so lowercase "a" is never a grade.
+
+def _normalize_dashes(text: str) -> str:
+    return text.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+
+
+# Case-insensitive keywords, case-sensitive grade letter [A-C][+-]? / D+? or CR so lowercase "a" is never a grade.
 LEADING_GRADE_FULL_RE = re.compile(
     r"^(?:[Aa]\s+)?"
     r"(?:[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Gg][Rr][Aa][Dd][Ee][Ss]?\s+[Oo][Ff]"
@@ -15,25 +35,27 @@ LEADING_GRADE_FULL_RE = re.compile(
     r"|[Aa][Tt]\s+[Ll][Ee][Aa][Ss][Tt](?:\s+[Aa])?"
     r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+[Oo][Ff]"
     r"|[Mm][Ii][Nn][Ii][Mm][Uu][Mm])\s+"
-    r"(CR|[A-D][+-]?)\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
+    + GRADE_CAPTURE_PATTERN
+    + r"\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
 )
 LEADING_GRADE_SHORT_RE = re.compile(
-    r"^(?:[Aa]\s+)?(CR|[A-D][+-]?)\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
+    r"^(?:[Aa]\s+)?" + GRADE_CAPTURE_PATTERN + r"\s+(?:[Ii][Nn]|[Ff][Oo][Rr])\s+"
 )
 LEADING_CREDIT_IN_RE = re.compile(
     r"^(?:[Aa]\s+)?[Cc][Rr][Ee][Dd][Ii][Tt]\s+[Ii][Nn]\s+"
 )
 TRAILING_GRADE_RE = re.compile(
-    r"\b([A-Za-z]{3,4}\s+\d{3})\b\s+"
-    r"(?:[Ww][Ii][Tt][Hh]\s+(?:[Aa]\s+)?(?:[Mm][Ii][Nn][Ii][Mm][Uu][Mm]\s+)?[Gg][Rr][Aa][Dd][Ee]\s+[Oo][Ff]\s+"
-    r"|[Ww][Ii][Tt][Hh]\s+(?:[Aa]\s+)?)"
-    r"(CR|[A-D][+-]?)"
-    r"(?:\s+[Oo][Rr]\s+(?:[Bb][Ee][Tt][Tt][Ee][Rr]|[Hh][Ii][Gg][Hh][Ee][Rr]))?"
+    rf"\b({COURSE_CODE_PATTERN})\b\s+"
+    r"(?:(?i:with\s+(?:a\s+)?(?:minimum\s+)?grade\s+of\s+)"
+    r"|(?i:with\s+(?:a\s+)?))"
+    + GRADE_CAPTURE_PATTERN
+    + r"(?:\s+(?i:or\s+(?:better|higher)))?"
     r"(?=\s|$|[),;.])"
 )
-EDITORIAL_NOTE_RE = re.compile(r"\s*\(\s*Note\s*:[^)]*\)", re.IGNORECASE)
+EDITORIAL_NOTE_START_RE = re.compile(r"\(\s*Note\s*:", re.IGNORECASE)
 QUANTIFIER_RE = re.compile(
-    r"\b(?:one\s+of|any\s+of|either\s+of|either)\b\s*", re.IGNORECASE
+    r"\b(?:one\s+of|any\s+of|either\s+of|either)\b(?:\s+the\s+following(?:\s+courses)?\s*[:;]?)?\s*",
+    re.IGNORECASE,
 )
 WORD_TO_INT = {
     "one": 1,
@@ -63,10 +85,47 @@ AT_LEAST_N_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 LEVEL_HINT_RE = re.compile(
-    r"\b(?:\d00(?:\s*-\s*\d00)?\s*[-]?\s*level|any\s+(?:[A-Z]{3,4}(?:/[A-Z]{3,4})*\s+)?courses?)\b",
-    re.IGNORECASE,
+    rf"\b(?:\d00(?:(?:\s*-\s*|/)\d00)*\s*-?\s*(?i:level)"
+    rf"|(?i:any)\s+(?:{DEPT_TOKEN_PATTERN}(?:/{DEPT_TOKEN_PATTERN})*\s+)?(?i:courses?))\b"
 )
 CREDIT_HINT_RE = re.compile(r"\bcredits?\b", re.IGNORECASE)
+
+
+def _strip_editorial_notes(text: str) -> str:
+    """Remove balanced parenthesized '(Note: ...)' spans, including nested parens."""
+    result = text
+    search_from = 0
+    while True:
+        match = EDITORIAL_NOTE_START_RE.search(result, search_from)
+        if not match:
+            break
+        start = match.start()
+        depth = 0
+        end = -1
+        for idx in range(start, len(result)):
+            ch = result[idx]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    end = idx + 1
+                    break
+        if end == -1:
+            search_from = start + 1
+            continue
+        before = result[:start].rstrip()
+        after = result[end:].lstrip()
+        if not after:
+            result = before
+        elif after[0] in ".,;:)":
+            result = before + after
+        elif before and before[-1] != "(":
+            result = before + " " + after
+        else:
+            result = before + after
+        search_from = len(before)
+    return result
 
 
 def _has_parseable_rule(text: str) -> bool:
@@ -157,7 +216,7 @@ def _group_quantifiers(text: str) -> str:
                 rel_depth -= 1
                 j += 1
             elif rel_depth == 0:
-                if ch == ";":
+                if ch in ";,":
                     span_end = j
                     break
                 and_match = re.match(r"\band\b", text[j:], re.IGNORECASE)
@@ -179,7 +238,7 @@ def _group_quantifiers(text: str) -> str:
             trailing_period = "."
 
         inner = _group_quantifiers(trimmed_span)
-        has_top_or = len(split_at_top_level(inner, r"\bor\b")) > 1
+        has_top_or = len(split_at_top_level(inner, TOP_LEVEL_OR_RE)) > 1
         if has_top_or and (_has_course_code(inner) or "(" in inner):
             inner_unwrapped = _strip_outer_parens(inner)
             out.append(f"({inner_unwrapped}){trailing_period}{trailing_ws}")
@@ -198,28 +257,37 @@ def normalize_prereq_str(raw_txt: str) -> str:
     if raw_txt is None:
         return "N/A"
 
-    text = raw_txt.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    text = _normalize_dashes(raw_txt)
     text = re.sub(r"\s+", " ", text).strip()
     if not text or text.lower() == "n/a":
         return "N/A"
 
+    # Normalize symmetric 'and/or' to 'or' before chain/comma processing.
+    text = re.sub(r"\band\s*/\s*or\b", "or", text, flags=re.IGNORECASE)
+
     # 1. Forward-fill omitted department prefixes (e.g., "CMPT 101, 103, or 200", "MATH 114 / 115")
     dept_chain_pattern = (
-        r"\b([A-Za-z]{3,4})\s+(\d{3})(?![A-Za-z0-9])"
-        r"((?:\s*(?:,\s*(?:and|or)\b|,|/|\band\b|\bor\b)\s*\b\d{3}(?![A-Za-z0-9]))+)"
+        rf"\b({DEPT_TOKEN_PATTERN})\s+(\d{{3}})(?![A-Za-z0-9]|\s*-?\s*(?i:level)\b)"
+        r"((?:\s*(?:,\s*(?i:and|or)\b|,|/|\b(?i:and|or)\b)\s*\b\d{3}(?![A-Za-z0-9]|\s*-?\s*(?i:level)\b))+)"
     )
 
     def expand_chain(match: re.Match) -> str:
-        dept = match.group(1).upper()
+        dept = match.group(1)
         first_num = match.group(2)
         rest = match.group(3)
-        expanded_rest = re.sub(r"\b(\d{3})(?![A-Za-z0-9])", rf"{dept} \1", rest)
+        expanded_rest = re.sub(
+            r"\b(\d{3})(?![A-Za-z0-9]|\s*-?\s*(?i:level)\b)",
+            rf"{dept} \1",
+            rest,
+        )
         return f"{dept} {first_num}{expanded_rest}"
 
-    text = re.sub(dept_chain_pattern, expand_chain, text, flags=re.IGNORECASE)
+    text = re.sub(dept_chain_pattern, expand_chain, text)
 
     # 2. Standardize slashes between course codes into grouped OR expressions
-    slash_chain_pattern = r"\b([A-Za-z]{3,4}\s+\d{3})\b(?:\s*/\s*\b([A-Za-z]{3,4}\s+\d{3})\b)+"
+    slash_chain_pattern = (
+        rf"\b({COURSE_CODE_PATTERN})\b(?:\s*/\s*\b({COURSE_CODE_PATTERN})\b)+"
+    )
 
     def expand_slashes(match: re.Match) -> str:
         courses = [
@@ -236,23 +304,25 @@ def normalize_prereq_str(raw_txt: str) -> str:
 
     # 4. Handle serial OR lists: "CMPT 101, CMPT 103 or CMPT 200" -> "CMPT 101 or CMPT 103 or CMPT 200"
     serial_or_pattern = (
-        r"(\b[A-Za-z]{3,4}\s+\d{3}\b)\s*,\s*(?=\b[A-Za-z]{3,4}\s+\d{3}\b\s+or\b)"
+        rf"(\b{COURSE_CODE_PATTERN}\b)\s*,\s*(?=\b{COURSE_CODE_PATTERN}\b\s+(?i:or)\b)"
     )
-    while re.search(serial_or_pattern, text, flags=re.IGNORECASE):
-        text = re.sub(serial_or_pattern, r"\1 or ", text, flags=re.IGNORECASE)
+    while re.search(serial_or_pattern, text):
+        text = re.sub(serial_or_pattern, r"\1 or ", text)
 
-    # 5. Preserve quantifier grouping ("one of", "any of", "either of", "either")
+    # 5a. Preserve quantifier grouping ("one of", "any of", "either of", "either")
     text = _group_quantifiers(text)
     text = re.sub(
-        r"\bboth\s+(?=[A-Za-z]{3,4}\s+\d{3}\b|\()",
+        rf"(?i:\bboth)\s+(?={COURSE_CODE_PATTERN}\b|\()",
         "",
         text,
-        flags=re.IGNORECASE,
     )
+
+    # 5b. Group N-of-M course lists before converting remaining commas to implicit AND.
+    text = _group_at_least_n(text)
 
     # 6. Convert remaining standard commas between courses/groups to 'and' (Implicit AND)
     text = re.sub(
-        r"(\b[A-Za-z]{3,4}\s+\d{3}\b|\))\s*,\s*(?=\b[A-Za-z]{3,4}\s+\d{3}\b|\()",
+        rf"(\b{COURSE_CODE_PATTERN}|\))\s*,\s*(?=\b{COURSE_CODE_PATTERN}|\(|(?i:at\s+least\s+\d+\s+of\s*\())",
         r"\1 and ",
         text,
     )
@@ -285,7 +355,7 @@ def extract_grade_requirements(text: str, default_grade: str = "D") -> str:
         return f"{course}__GRADE_{active_scope_grade}__"
 
     cleaned_text = re.sub(
-        r"\b([A-Za-z]{3,4}\s+\d{3})(?![A-Za-z0-9])(?!__GRADE_)",
+        rf"\b({COURSE_CODE_PATTERN})(?!__GRADE_)",
         tag_remaining,
         cleaned_text,
     )
@@ -299,7 +369,9 @@ def make_course_node(token: str) -> dict:
     """
     stripped = token.strip()
     candidate = stripped[:-1].strip() if stripped.endswith(".") else stripped
-    match = re.fullmatch(r"([A-Za-z]{3,4}\s+\d{3})__GRADE_(CR|[A-D][+-]?)__", candidate)
+    match = re.fullmatch(
+        rf"({COURSE_CODE_PATTERN})__GRADE_{GRADE_CAPTURE_PATTERN}__", candidate
+    )
     if match:
         return {
             "node_type": "COURSE_CHECK",
@@ -369,16 +441,16 @@ def _make_logic_node(op: str, children: list[dict]) -> dict:
 def _clean_dangling_connectors(expr: str) -> str:
     cleaned = expr.strip()
     patterns = [
-        r"^(?:in|for)\s+(?:any\s+)?(?=\(|[A-Za-z]{3,4}\s+\d{3}(?![A-Za-z0-9])|at\s+least\s+\d+\s+of\s*\()",
-        r"^(?:in|for)\s+(?=(?:a|an|any|one|two|three|four|five|six|nine|twelve|fifteen|eighteen|twenty|thirty|forty-five|sixty|\d+(?:\.\d+)?)\s*(?:\d{3}(?:\s*-\s*\d{3})?\s*[-]?\s*level|credits?\b|(?:a|an|any)\s|\s*[A-Z]{3,4}(?:/[A-Z]{3,4})*\s+courses?))",
-        r"^(?:each\s+of|all\s+of|the\s+following\s*:)\s*",
-        r"^at\s+least\s+(?=\()",
+        rf"^(?i:in|for)\s+(?:(?i:any)\s+)?(?=\(|{COURSE_CODE_PATTERN}|(?i:at\s+least\s+\d+\s+of\s*\())",
+        rf"^(?i:in|for)\s+(?=(?:(?i:a|an|any|one|two|three|four|five|six|nine|twelve|fifteen|eighteen|twenty|thirty|forty-five|sixty)|\d+(?:\.\d+)?)\s*(?:\d{{3}}(?:(?:\s*-\s*|/)\d{{3}})*\s*[-]?\s*(?i:level)|(?i:credits?\b)|(?i:a|an|any)\s|\s*{DEPT_TOKEN_PATTERN}(?:/{DEPT_TOKEN_PATTERN})*\s+(?i:courses?)))",
+        r"^(?i:each\s+of|all\s+of|the\s+following(?:\s+courses)?\s*[:;])\s*",
+        r"^(?i:at\s+least)\s+(?=\()",
     ]
     changed = True
     while changed:
         changed = False
         for pat in patterns:
-            updated = re.sub(pat, "", cleaned, flags=re.IGNORECASE).strip()
+            updated = re.sub(pat, "", cleaned).strip()
             if updated != cleaned:
                 cleaned = updated
                 changed = True
@@ -430,10 +502,9 @@ def _group_at_least_n(text: str) -> str:
     """Normalize N-of-M course lists into 'at least N of (C1 or C2 or ...)'."""
     out = []
     i = 0
-    item_re = re.compile(
-        r"^(?:CR\s+in\s+)?[A-Za-z]{3,4}\s+\d{3}(?:__GRADE_(?:CR|[A-D][+-]?)__)?(?![A-Za-z0-9])",
-        re.IGNORECASE,
-    )
+    item_re = re.compile(rf"^(?:{GRADE_TOKEN_PATTERN}\s+(?i:in)\s+)?{COURSE_CODE_PATTERN}")
+    sep_before_or_re = re.compile(r"^\s*(?:,\s*(?i:or)\b|\b(?i:or)\b|,)\s*")
+    sep_after_or_re = re.compile(r"^\s*\b(?i:or)\b\s*")
     while i < len(text):
         match = AT_LEAST_N_PREFIX_RE.match(text, i)
         if not match:
@@ -444,30 +515,22 @@ def _group_at_least_n(text: str) -> str:
         raw_num = match.group(1).lower()
         count = WORD_TO_INT.get(raw_num) or int(raw_num)
         j = match.end()
-        # Skip non-list phrasings like "two 200-level courses" or "two of the following" without courses
-        if re.match(r"^(?:a\s+|an\s+|any\s+|\d{3}-level)", text[j:], re.IGNORECASE):
+        # Skip non-positive counts or non-list phrasings like "two 200-level courses".
+        if count <= 0 or re.match(r"^(?:a\s+|an\s+|any\s+|\d{3}-level)", text[j:], re.IGNORECASE):
             out.append(text[i:match.end()])
             i = match.end()
             continue
 
         items: list[str] = []
-        rel_depth = 0
+        seen_or = False
         pos = j
         end_pos = j
         while pos < len(text):
-            # Skip whitespace
             while pos < len(text) and text[pos].isspace():
                 pos += 1
-            if pos >= len(text):
+            if pos >= len(text) or text[pos] in ";)":
                 end_pos = pos
                 break
-            if text[pos] == ";":
-                end_pos = pos
-                break
-            if text[pos] == ")":
-                if rel_depth == 0:
-                    end_pos = pos
-                    break
             item_match = item_re.match(text[pos:])
             if not item_match:
                 break
@@ -475,17 +538,19 @@ def _group_at_least_n(text: str) -> str:
             pos += item_match.end()
             end_pos = pos
 
-            # Look for separator (',', 'and', 'or') before the next item
-            sep_match = re.match(r"^\s*(?:,\s*(?:and|or)\b|,|\band\b|\bor\b)\s*", text[pos:], re.IGNORECASE)
+            # Never consume 'and' as an intra-list separator; once 'or' is seen, stop on bare commas.
+            sep_re = sep_after_or_re if seen_or else sep_before_or_re
+            sep_match = sep_re.match(text[pos:])
             if not sep_match:
                 if pos < len(text) and text[pos] == ".":
                     end_pos = pos
                 break
             next_start = pos + sep_match.end()
             if not item_re.match(text[next_start:]):
-                # Do not consume trailing ' and consent of the department.'
                 end_pos = pos
                 break
+            if re.search(r"\bor\b", sep_match.group(0), re.IGNORECASE):
+                seen_or = True
             pos = next_start
 
         if len(items) >= 2:
@@ -505,7 +570,6 @@ def _preprocess_for_ast(text: str) -> str:
     cleaned = re.sub(r"\s*,?\s+\bplus\b\s+", " and ", cleaned, flags=re.IGNORECASE)
     cleaned = _protect_dept_lists(cleaned)
     cleaned = _protect_exclusions(cleaned)
-    cleaned = _group_at_least_n(cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
 
@@ -533,12 +597,28 @@ def _extract_exclusions(expr: str) -> tuple[list[str], str]:
 
 def _parse_at_least_n(expr: str, current_grade: str) -> dict | None:
     candidate = expr[:-1].strip() if expr.endswith(".") else expr.strip()
-    match = re.fullmatch(r"at\s+least\s+(\d+)\s+of\s*\((.*)\)", candidate, re.IGNORECASE)
+    match = re.match(r"^at\s+least\s+(\d+)\s+of\s*\(", candidate, re.IGNORECASE)
     if not match:
         return None
     count = int(match.group(1))
-    inner = match.group(2).strip()
-    parts = split_at_top_level(inner, r"\bor\b")
+    if count <= 0:
+        return None
+    open_idx = match.end() - 1
+    depth = 0
+    for idx in range(open_idx, len(candidate)):
+        ch = candidate[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                if idx != len(candidate) - 1:
+                    return None
+                break
+    else:
+        return None
+    inner = candidate[open_idx + 1 : -1].strip()
+    parts = split_at_top_level(inner, TOP_LEVEL_OR_RE)
     if len(parts) < 2:
         return None
     children = [_parse_expr(p, current_grade) for p in parts]
@@ -660,7 +740,7 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
         tok = lead_match.group(1).lower()
         if tok not in {"a", "an"}:
             parsed = _parse_number_or_word(tok)
-            if parsed is None:
+            if parsed is None or parsed <= 0 or parsed >= 100:
                 return None
             count = parsed
         body = body[lead_match.end():].strip()
@@ -727,17 +807,22 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
         if has_semi_or and has_semi_and:
             or_branches = split_at_top_level(expr, r";\s*or\b")
             if len(or_branches) > 1:
+                scope_grade, stripped_first = _strip_leading_grade_scope(or_branches[0])
+                current_grade = scope_grade or inherited_grade
+                branches = [stripped_first] + or_branches[1:]
                 return _make_logic_node(
-                    "OR", [_parse_expr(branch, inherited_grade) for branch in or_branches]
+                    "OR", [_parse_expr(branch, current_grade) for branch in branches]
                 )
 
         if has_semi_or and not has_semi_and:
-            cleaned_branches = [
+            scope_grade, stripped_first = _strip_leading_grade_scope(semi_parts[0])
+            current_grade = scope_grade or inherited_grade
+            cleaned_branches = [stripped_first] + [
                 re.sub(r"^\s*or\b\s*", "", part, flags=re.IGNORECASE)
-                for part in semi_parts
+                for part in later_parts
             ]
             return _make_logic_node(
-                "OR", [_parse_expr(branch, inherited_grade) for branch in cleaned_branches]
+                "OR", [_parse_expr(branch, current_grade) for branch in cleaned_branches]
             )
 
         scope_grade, stripped_first = _strip_leading_grade_scope(semi_parts[0])
@@ -759,13 +844,11 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
     if not _has_parseable_rule(expr):
         return make_course_node(expr)
 
-    # Check AT_LEAST_N before top-level OR/AND since its children live inside parens.
-    at_least_node = _parse_at_least_n(expr, current_grade)
-    if at_least_node is not None:
-        return at_least_node
+    if len(split_at_top_level(expr, r";")) > 1:
+        return _parse_expr(expr, current_grade)
 
     # 3. Lowest precedence binary operator: OR
-    or_parts = split_at_top_level(expr, r"\bor\b")
+    or_parts = split_at_top_level(expr, TOP_LEVEL_OR_RE)
     if len(or_parts) > 1:
         return _make_logic_node(
             "OR", [_parse_expr(part, current_grade) for part in or_parts]
@@ -778,7 +861,11 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
             "AND", [_parse_expr(part, current_grade) for part in and_parts]
         )
 
-    # 5. Leaf node: single COURSE_CHECK, CREDIT_CHECK, LEVEL_CHECK, or fallback MANUAL_APPROVAL
+    # 5. Leaf node: AT_LEAST_N, single COURSE_CHECK, CREDIT_CHECK, LEVEL_CHECK, or fallback MANUAL_APPROVAL
+    at_least_node = _parse_at_least_n(expr, current_grade)
+    if at_least_node is not None:
+        return at_least_node
+
     leaf_candidate = expr[:-1].strip() if expr.endswith(".") else expr.strip()
     tagged = extract_grade_requirements(leaf_candidate, default_grade=current_grade)
     node = make_course_node(tagged)
@@ -866,21 +953,20 @@ def _apply_adjacent_course_heuristic(text: str) -> tuple[str, bool]:
     triggered = False
 
     same_prefix_re = re.compile(
-        r"\b([A-Za-z]{3,4})\s+(\d{3})((?:\s+\d{3})+)(?![A-Za-z0-9])"
+        rf"\b({DEPT_TOKEN_PATTERN})\s+(\d{{3}})((?:\s+\d{{3}})+)(?![A-Za-z0-9]|\s*-?\s*(?i:level)\b)"
     )
 
     def _expand_same_prefix(match: re.Match) -> str:
         nonlocal triggered
         triggered = True
-        dept = match.group(1).upper()
+        dept = match.group(1)
         nums = [match.group(2)] + match.group(3).split()
         return " and ".join(f"{dept} {n}" for n in nums)
 
     updated = same_prefix_re.sub(_expand_same_prefix, updated)
 
     adjacent_full_re = re.compile(
-        r"\b([A-Za-z]{3,4}\s+\d{3})(?![A-Za-z0-9])"
-        r"(?=(?:\s+[A-Za-z]{3,4}\s+\d{3}(?![A-Za-z0-9])))"
+        rf"\b({COURSE_CODE_PATTERN})(?=(?:\s+{COURSE_CODE_PATTERN}))"
     )
     new_updated = adjacent_full_re.sub(
         lambda m: re.sub(r"\s+", " ", m.group(1)).upper() + " and",
@@ -967,7 +1053,7 @@ def parse_prereq_to_ast(
     if normalized == "N/A":
         return {"node_type": "NONE"}
 
-    without_notes = EDITORIAL_NOTE_RE.sub("", normalized)
+    without_notes = _strip_editorial_notes(normalized)
     without_notes = re.sub(r"\s+", " ", without_notes).strip()
     if _has_parseable_rule(without_notes):
         cleaned = without_notes
@@ -1006,8 +1092,7 @@ def parse_prereq_to_ast(
             }
         )
 
-    # Tag trailing inline grades before splitting on 'or' so "B or better" stays intact.
-    cleaned = _tag_trailing_grades(cleaned)
+    # Tag trailing grades only at leaf level so MANUAL_APPROVAL never loses grade text.
     ast = _parse_expr(cleaned, inherited_grade="D")
 
     # Layer 2: Validate extracted course codes against known catalog (without removing legacy codes)

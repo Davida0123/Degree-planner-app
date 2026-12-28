@@ -57,6 +57,16 @@ NORMALIZER_CASES = [
     ("   ", "N/A"),
     ("n/a", "N/A"),
     ("N/A", "N/A"),
+    # and/or and quantifier comma boundary
+    ("CMPT 101 and/or CMPT 103", "CMPT 101 or CMPT 103"),
+    (
+        "One of CMPT 101 or CMPT 103, STAT 151, and MATH 114.",
+        "(CMPT 101 or CMPT 103) and STAT 151 and MATH 114.",
+    ),
+    (
+        "One of the following courses: CMPT 101, CMPT 103, or CMPT 200.",
+        "(CMPT 101 or CMPT 103 or CMPT 200).",
+    ),
 ]
 
 

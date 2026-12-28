@@ -820,3 +820,117 @@ def test_layer4_ambiguity_warning_and_audit_catalog(tmp_path):
     assert log_path.exists()
     written = json.loads(log_path.read_text(encoding="utf-8"))
     assert written["warning_counts"] == report["warning_counts"]
+
+
+def test_at_least_n_never_swallows_adjacent_and_clause():
+    raw_biol = "Minimum grade of C- in any two of BIOL 310, BIOL 312, or BIOL 314, and CHEM 101."
+    ast_biol = parse_prereq_to_ast(raw_biol)
+    assert ast_biol == logic(
+        "AND",
+        at_least_n(
+            2,
+            course("BIOL 310", "C-"),
+            course("BIOL 312", "C-"),
+            course("BIOL 314", "C-"),
+        ),
+        course("CHEM 101", "C-"),
+    )
+    assert evaluate_ast(ast_biol, {"BIOL 310": "A", "BIOL 312": "A"})["satisfied"] is False
+    assert evaluate_ast(
+        ast_biol, {"BIOL 310": "A", "BIOL 312": "A", "CHEM 101": "C-"}
+    )["satisfied"] is True
+
+    raw_comma_after_or = "any two of BIOL 310, BIOL 312, or BIOL 314, CHEM 101."
+    assert parse_prereq_to_ast(raw_comma_after_or) == logic(
+        "AND",
+        at_least_n(2, course("BIOL 310"), course("BIOL 312"), course("BIOL 314")),
+        course("CHEM 101"),
+    )
+
+    for suffix, expected_rhs in [
+        ("(MATH 114 or MATH 120).", logic("OR", course("MATH 114"), course("MATH 120"))),
+        ("MATH 114 / 120.", logic("OR", course("MATH 114"), course("MATH 120"))),
+        ("one of MATH 114 or MATH 120.", logic("OR", course("MATH 114"), course("MATH 120"))),
+        (
+            "two of MATH 114, MATH 120, MATH 125.",
+            at_least_n(2, course("MATH 114"), course("MATH 120"), course("MATH 125")),
+        ),
+    ]:
+        ast = parse_prereq_to_ast(f"Two of CMPT 201, CMPT 204, CMPT 291 and {suffix}")
+        assert ast == logic(
+            "AND",
+            at_least_n(2, course("CMPT 201"), course("CMPT 204"), course("CMPT 291")),
+            expected_rhs,
+        )
+
+
+def test_lowercase_words_never_become_course_codes_or_heuristics():
+    for raw in ["any 200 300 level course", "from 200 CMPT 300"]:
+        warnings = []
+        ast = parse_prereq_to_ast(raw, warnings_out=warnings)
+        assert not any(w["kind"] == "HEURISTIC_ADJACENT_COURSES" for w in warnings)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+
+    # Must not fabricate ANY 200 / ONE 200 / TWO 200 course codes
+    for word in ["any", "one", "two"]:
+        ast = parse_prereq_to_ast(f"Minimum grade of C- in {word} 200 or 300-level CMPT course.")
+        assert f"{word.upper()} 200" not in json.dumps(ast)
+
+
+def test_parser_rejects_d_minus_without_evaluator_crash():
+    for raw in ["Minimum grade of D- in CMPT 101.", "CMPT 101 with a minimum grade of D-"]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert "D-" in ast["raw_text"]
+        res = evaluate_ast(ast, {"CMPT 101": "A+"})
+        assert res["satisfied"] is False
+
+
+def test_semicolon_or_preserves_leading_grade_scope_and_quantifier_comma_boundary():
+    assert parse_prereq_to_ast("Minimum grade of C- in CMPT 101; or CMPT 103.") == logic(
+        "OR",
+        course("CMPT 101", "C-"),
+        course("CMPT 103", "C-"),
+    )
+    assert parse_prereq_to_ast("Minimum grade of C- in CMPT 101; CMPT 103; or CMPT 200.") == logic(
+        "OR",
+        course("CMPT 101", "C-"),
+        course("CMPT 103", "C-"),
+        course("CMPT 200", "C-"),
+    )
+    assert parse_prereq_to_ast("Minimum grade of C- in BCSC 100 AND ENGL 102; OR PROW 210.") == logic(
+        "OR",
+        logic("AND", course("BCSC 100", "C-"), course("ENGL 102", "C-")),
+        course("PROW 210", "C-"),
+    )
+
+    ast_q = parse_prereq_to_ast("One of CMPT 101 or CMPT 103, STAT 151, and MATH 114.")
+    assert ast_q == logic(
+        "AND",
+        logic("OR", course("CMPT 101"), course("CMPT 103")),
+        course("STAT 151"),
+        course("MATH 114"),
+    )
+    assert evaluate_ast(ast_q, {"CMPT 101": "A", "MATH 114": "A"})["satisfied"] is False
+    assert evaluate_ast(
+        ast_q, {"CMPT 101": "A", "STAT 151": "D", "MATH 114": "D"}
+    )["satisfied"] is True
+
+
+def test_manual_approval_preserves_trailing_grade_text_and_misc_normalizations():
+    assert parse_prereq_to_ast("CMPT 101 with a minimum grade of B in the previous term.") == manual(
+        "CMPT 101 with a minimum grade of B in the previous term."
+    )
+    assert parse_prereq_to_ast("CMPT 101 with a B, CMPT 200.") == manual(
+        "CMPT 101 with a B, CMPT 200."
+    )
+
+    ast_and_or = parse_prereq_to_ast("CMPT 101 and/or CMPT 103")
+    assert ast_and_or == logic("OR", course("CMPT 101"), course("CMPT 103"))
+    assert evaluate_ast(ast_and_or, {"CMPT 101": "D"})["satisfied"] is True
+    assert evaluate_ast(ast_and_or, {"CMPT 103": "D"})["satisfied"] is True
+
+    assert parse_prereq_to_ast("CMPT 200 (Note: see also (MATH 114)).") == course("CMPT 200")
+    assert parse_prereq_to_ast(
+        "One of the following courses: CMPT 101, CMPT 103, or CMPT 200."
+    ) == logic("OR", course("CMPT 101"), course("CMPT 103"), course("CMPT 200"))
