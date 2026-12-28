@@ -2,7 +2,13 @@ import json
 
 import pytest
 
-from ingest.prereq_parser import audit_catalog, evaluate_ast, load_overrides, parse_prereq_to_ast
+from ingest.prereq_parser import (
+    audit_catalog,
+    evaluate_ast,
+    grade_satisfies,
+    load_overrides,
+    parse_prereq_to_ast,
+)
 
 
 def course(code: str, min_grade: str = "D") -> dict:
@@ -1054,3 +1060,84 @@ def test_zero_counts_credits_and_banned_keywords_with_exclusions_fall_back_manua
     assert parse_prereq_to_ast(
         "a 300-level CMPT course with a lab not including CMPT 310"
     ) == manual("a 300-level CMPT course with a lab (not including CMPT 310)")
+
+
+def test_strict_ip_parity_and_completed_preference_across_nodes():
+    nodes = [
+        course("CMPT 305", "C-"),
+        level_check(["CMPT"], 300, 399, 1, "C-"),
+        credit_check(3.0, ["CMPT"], 300, 399, "C-"),
+        at_least_n(1, course("CMPT 305", "C-"), course("CMPT 310", "C-")),
+    ]
+    for node in nodes:
+        strict = evaluate_ast(node, {"CMPT 305": "IP"}, allow_in_progress=False)
+        assert strict["satisfied"] is False
+        assert strict["in_progress"] == ["CMPT 305"]
+
+        lenient = evaluate_ast(node, {"CMPT 305": "IP"}, allow_in_progress=True)
+        assert lenient["satisfied"] is True
+        assert lenient["in_progress"] == ["CMPT 305"]
+
+    # Completed courses are preferred over IP courses in LEVEL_CHECK (count=2) and CREDIT_CHECK
+    lvl2 = level_check(["CMPT"], 300, 399, 2, "C-")
+    assert evaluate_ast(
+        lvl2, {"CMPT 305": "IP", "CMPT 310": "A"}, allow_in_progress=False
+    )["satisfied"] is False
+    assert evaluate_ast(
+        lvl2, {"CMPT 305": "IP", "CMPT 310": "A"}, allow_in_progress=False
+    )["in_progress"] == ["CMPT 305"]
+    res_lvl2_pref = evaluate_ast(
+        lvl2, {"CMPT 305": "IP", "CMPT 310": "A", "CMPT 315": "B"}, allow_in_progress=True
+    )
+    assert res_lvl2_pref["satisfied"] is True
+    assert res_lvl2_pref["in_progress"] == []
+
+    cr_lvl = credit_check(6.0, ["ANTH"], 300, 399, "C-", ["ANTH 300"])
+    res_cr_pref = evaluate_ast(
+        cr_lvl,
+        {"ANTH 300": "A", "ANTH 301": "IP", "ANTH 302": "A", "ANTH 303": "B"},
+        allow_in_progress=True,
+    )
+    assert res_cr_pref["satisfied"] is True
+    assert res_cr_pref["in_progress"] == []
+
+    # Respects min_level/max_level and custom default_credits in CREDIT_CHECK
+    assert evaluate_ast(cr_lvl, {"ANTH 201": "A", "ANTH 302": "A"})["satisfied"] is False
+    assert evaluate_ast(
+        cr_lvl, {"ANTH 302": "A", "ANTH 303": "B"}, default_credits=2.0
+    )["satisfied"] is False
+    assert evaluate_ast(
+        cr_lvl, {"ANTH 302": "A", "ANTH 303": "B", "ANTH 304": "C-"}, default_credits=2.0
+    )["satisfied"] is True
+
+
+def test_evaluator_descriptions_eager_validation_unicode_dashes_and_non_letter_grades():
+    lvl_desc = evaluate_ast(level_check(["CMPT"], 300, 399, 1, "C-", ["CMPT 310"]), {})
+    assert "300-level" in lvl_desc["missing"][0]
+    assert "CMPT 310" in lvl_desc["missing"][0]
+    assert "CMPT 310" in lvl_desc["reason"]
+
+    cr_desc = evaluate_ast(credit_check(6.0, ["ANTH"], 300, 399, "C-", ["ANTH 301"]), {})
+    assert "300-level" in cr_desc["missing"][0]
+    assert "ANTH 301" in cr_desc["missing"][0]
+    assert "ANTH 301" in cr_desc["reason"]
+
+    for bad_node in [
+        course("CMPT 101", "D-"),
+        level_check(["CMPT"], 300, 399, 1, "D-"),
+        credit_check(3.0, ["CMPT"], 300, 399, "D-"),
+    ]:
+        with pytest.raises(ValueError, match="Unknown minimum grade"):
+            evaluate_ast(bad_node, {})
+
+    # Unicode dashes normalized in taken grades and grade_satisfies
+    assert evaluate_ast(course("CMPT 101", "C-"), {"CMPT 101": "C\u2013"})["satisfied"] is True
+    assert evaluate_ast(course("CMPT 101", "C-"), {"CMPT 101": "C\u2212"})["satisfied"] is True
+    assert grade_satisfies("C\u2013", "C\u2212")[0] is True
+
+    # Non-letter non-credit symbols never satisfy letter grade thresholds
+    for sym in ["NC", "NCR", "W", "AU", "AW", "IN"]:
+        for req in ["D", "C-"]:
+            res = evaluate_ast(course("CMPT 200", req), {"CMPT 200": sym})
+            assert res["satisfied"] is False
+            assert res["in_progress"] == []

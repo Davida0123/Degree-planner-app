@@ -1262,6 +1262,13 @@ FAILING_NON_LETTER_GRADES = {"NC", "NCR", "W", "AU", "AW", "IN"}
 IN_PROGRESS_GRADES = {"IP"}
 
 
+def _validate_min_grade(min_grade: str) -> str:
+    req = _normalize_dashes(str(min_grade)).strip().upper()
+    if req != "CR" and req not in GRADE_RANK:
+        raise ValueError(f"Unknown minimum grade: {req!r}")
+    return req
+
+
 def grade_satisfies(
     actual_grade: str,
     min_grade: str,
@@ -1271,11 +1278,8 @@ def grade_satisfies(
     Checks whether `actual_grade` satisfies `min_grade`.
     Returns (satisfied, used_in_progress, detail).
     """
-    actual = str(actual_grade).strip().upper()
-    req = str(min_grade).strip().upper()
-
-    if req != "CR" and req not in GRADE_RANK:
-        raise ValueError(f"Unknown minimum grade: {req!r}")
+    actual = _normalize_dashes(str(actual_grade)).strip().upper()
+    req = _validate_min_grade(min_grade)
 
     if actual in FAILING_NON_LETTER_GRADES:
         return False, False, f"grade {actual} does not earn prerequisite credit"
@@ -1311,7 +1315,7 @@ def _normalize_taken(taken: dict[str, str] | None) -> dict[str, str]:
     normalized: dict[str, str] = {}
     for code, grade in taken.items():
         clean_code = re.sub(r"\s+", " ", str(code).strip()).upper()
-        clean_grade = str(grade).strip().upper()
+        clean_grade = _normalize_dashes(str(grade)).strip().upper()
         normalized[clean_code] = clean_grade
     return normalized
 
@@ -1339,9 +1343,7 @@ def _evaluate_node(
 
     if node_type == "COURSE_CHECK":
         course_code = re.sub(r"\s+", " ", node["course_code"].strip()).upper()
-        min_grade = node.get("min_grade", "D").strip().upper()
-        if min_grade != "CR" and min_grade not in GRADE_RANK:
-            raise ValueError(f"Unknown minimum grade: {min_grade!r}")
+        min_grade = _validate_min_grade(node.get("min_grade", "D"))
 
         actual_grade = taken_norm.get(course_code)
         if actual_grade is None:
@@ -1535,12 +1537,14 @@ def _evaluate_node(
         min_level = int(node.get("min_level", 100))
         max_level = int(node.get("max_level", 999))
         count = int(node.get("count", 1))
-        min_grade = node.get("min_grade", "D").strip().upper()
-        exclude = {
-            re.sub(r"\s+", " ", c.strip()).upper() for c in node.get("exclude", [])
-        }
+        min_grade = _validate_min_grade(node.get("min_grade", "D"))
+        exclude_ordered = _dedupe_preserve_order(
+            [re.sub(r"\s+", " ", c.strip()).upper() for c in node.get("exclude", [])]
+        )
+        exclude = set(exclude_ordered)
 
         matches: list[tuple[bool, str]] = []
+        unmet_ip: list[str] = []
         for code, actual_grade in sorted(taken_norm.items()):
             code_match = re.fullmatch(r"([A-Z]{3,4})\s+(\d{3})", code)
             if not code_match:
@@ -1558,6 +1562,8 @@ def _evaluate_node(
             )
             if ok:
                 matches.append((used_ip, code))
+            elif used_ip:
+                unmet_ip.append(code)
 
         # Prefer completed courses before IP courses
         matches.sort(key=lambda item: (item[0], item[1]))
@@ -1567,10 +1573,11 @@ def _evaluate_node(
             if max_level < 999 and max_level != min_level + 99
             else (f"{min_level}-level" if max_level == min_level + 99 else f"{min_level}-level+")
         )
+        excl_desc = f", excluding {', '.join(exclude_ordered)}" if exclude_ordered else ""
         if min_level == 100 and max_level == 999 and departments:
-            desc = f"{count} {dept_desc} course(s) (min grade {min_grade})"
+            desc = f"{count} {dept_desc} course(s) (min grade {min_grade}{excl_desc})"
         else:
-            desc = f"{count} {level_desc} {dept_desc} course(s) (min grade {min_grade})"
+            desc = f"{count} {level_desc} {dept_desc} course(s) (min grade {min_grade}{excl_desc})"
 
         if len(matches) >= count:
             chosen = matches[:count]
@@ -1582,7 +1589,9 @@ def _evaluate_node(
                 "in_progress": used_ip,
             }
 
-        all_ip = [code for is_ip, code in matches if is_ip]
+        all_ip = _dedupe_preserve_order(
+            [code for is_ip, code in matches if is_ip] + unmet_ip
+        )
         return {
             "satisfied": False,
             "missing": [desc],
@@ -1595,12 +1604,14 @@ def _evaluate_node(
         departments = [d.strip().upper() for d in node.get("departments", [])]
         min_level = node.get("min_level")
         max_level = node.get("max_level")
-        min_grade = node.get("min_grade", "D").strip().upper()
-        exclude = {
-            re.sub(r"\s+", " ", c.strip()).upper() for c in node.get("exclude", [])
-        }
+        min_grade = _validate_min_grade(node.get("min_grade", "D"))
+        exclude_ordered = _dedupe_preserve_order(
+            [re.sub(r"\s+", " ", c.strip()).upper() for c in node.get("exclude", [])]
+        )
+        exclude = set(exclude_ordered)
 
         matches_cr: list[tuple[bool, str, float]] = []
+        unmet_ip: list[str] = []
         for code, actual_grade in sorted(taken_norm.items()):
             code_match = re.fullmatch(r"([A-Z]{3,4})\s+(\d{3})", code)
             if not code_match:
@@ -1625,14 +1636,28 @@ def _evaluate_node(
                     else default_credits
                 )
                 matches_cr.append((used_ip, code, float(cr)))
+            elif used_ip:
+                unmet_ip.append(code)
 
         matches_cr.sort(key=lambda item: (item[0], item[1]))
         completed_total = sum(cr for is_ip, _, cr in matches_cr if not is_ip)
         ip_matches = [(code, cr) for is_ip, code, cr in matches_cr if is_ip]
         total_with_ip = completed_total + sum(cr for _, cr in ip_matches)
 
-        dept_desc = f" in {'/'.join(departments)}" if departments else ""
-        desc = f"{min_credits:g} credits{dept_desc} (min grade {min_grade})"
+        level_desc = ""
+        if min_level is not None or max_level is not None:
+            lo = int(min_level) if min_level is not None else 100
+            hi = int(max_level) if max_level is not None else 999
+            if hi == 999:
+                level_desc = f" {lo}-level+"
+            elif hi == lo + 99:
+                level_desc = f" {lo}-level"
+            else:
+                level_desc = f" {lo}-{hi} level"
+        dept_desc = f" {'/'.join(departments)}" if departments else ""
+        scope_desc = f" in{level_desc}{dept_desc}" if (level_desc or dept_desc) else ""
+        excl_desc = f", excluding {', '.join(exclude_ordered)}" if exclude_ordered else ""
+        desc = f"{min_credits:g} credits{scope_desc} (min grade {min_grade}{excl_desc})"
 
         if completed_total >= min_credits:
             return {
@@ -1661,7 +1686,9 @@ def _evaluate_node(
             "satisfied": False,
             "missing": [desc],
             "reason": f"Missing {desc} ({total_with_ip:g}/{min_credits:g} credits).",
-            "in_progress": [code for code, _ in ip_matches],
+            "in_progress": _dedupe_preserve_order(
+                [code for code, _ in ip_matches] + unmet_ip
+            ),
         }
 
     raise ValueError(f"Unknown AST node_type: {node_type!r}")
