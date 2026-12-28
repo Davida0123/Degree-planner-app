@@ -2551,3 +2551,69 @@ def test_at_least_n_ordering_phrasing_exclusion_boundaries_and_synthetic_marker(
     )["satisfied"] is True
     assert evaluate_ast(ast_sf3, {"STAT 252": "D"})["satisfied"] is False
     assert evaluate_ast(ast_sf3, {"STAT 252": "B"})["satisfied"] is True
+
+
+def test_recursive_semicolon_exclusions_and_grade_propagation():
+    # Must-Fix #5: semicolon-split branches with inner and/or trailing exclusions
+    ast_semi_and_inner_and = parse_prereq_to_ast(
+        "a 300-level CMPT course; a 300-level MATH course, not including CMPT 310, and STAT 151"
+    )
+    assert evaluate_ast(
+        ast_semi_and_inner_and, {"CMPT 310": "A", "MATH 305": "A", "STAT 151": "A"}
+    )["satisfied"] is False
+    assert evaluate_ast(
+        ast_semi_and_inner_and, {"CMPT 305": "A", "MATH 305": "A", "STAT 151": "A"}
+    )["satisfied"] is True
+
+    ast_semi_and_inner_or_manual = parse_prereq_to_ast(
+        "a 300-level CMPT course; a 300-level MATH course, not including topics courses, or STAT 151"
+    )
+    assert ast_semi_and_inner_or_manual["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(
+        ast_semi_and_inner_or_manual, {"CMPT 399": "A", "STAT 151": "A"}
+    )["satisfied"] is False
+
+    ast_semi_or_inner_or = parse_prereq_to_ast(
+        "a 300-level CMPT course; or a 300-level MATH course, not including CMPT 310 or a 300-level STAT course"
+    )
+    assert evaluate_ast(ast_semi_or_inner_or, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_semi_or_inner_or, {"CMPT 305": "A"})["satisfied"] is True
+    assert evaluate_ast(ast_semi_or_inner_or, {"STAT 305": "A"})["satisfied"] is True
+
+    # Must-Fix #6: sibling leading-grade propagation across semicolon branches
+    ast_semi_g1 = parse_prereq_to_ast(
+        "CMPT 100 and a minimum grade of C- in CMPT 101; STAT 151"
+    )
+    assert evaluate_ast(
+        ast_semi_g1, {"CMPT 100": "D", "CMPT 101": "C-", "STAT 151": "D"}
+    )["satisfied"] is False
+    assert evaluate_ast(
+        ast_semi_g1, {"CMPT 100": "D", "CMPT 101": "C-", "STAT 151": "C-"}
+    )["satisfied"] is True
+
+    ast_semi_g2 = parse_prereq_to_ast(
+        "CMPT 101; CMPT 103 and minimum grade of C- in CMPT 200; STAT 151"
+    )
+    assert evaluate_ast(
+        ast_semi_g2, {"CMPT 101": "D", "CMPT 103": "D", "CMPT 200": "C-", "STAT 151": "D"}
+    )["satisfied"] is False
+    assert evaluate_ast(
+        ast_semi_g2, {"CMPT 101": "D", "CMPT 103": "D", "CMPT 200": "C-", "STAT 151": "C-"}
+    )["satisfied"] is True
+
+    for raw in [
+        "CMPT 101; or CMPT 103 or minimum grade of C- in CMPT 200; or STAT 151",
+        "CMPT 101; or CMPT 103 and CMPT 200 or a minimum grade of C- in CMPT 201; or STAT 151",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert evaluate_ast(ast, {"STAT 151": "D"})["satisfied"] is False
+        assert evaluate_ast(ast, {"STAT 151": "C-"})["satisfied"] is True
+
+    # Negative user-paren check across semicolons
+    ast_semi_paren = parse_prereq_to_ast(
+        "CMPT 101; CMPT 103 and a minimum grade of C- in (CMPT 200 or CMPT 201); STAT 151"
+    )
+    assert evaluate_ast(
+        ast_semi_paren,
+        {"CMPT 101": "D", "CMPT 103": "D", "CMPT 200": "C-", "STAT 151": "D"},
+    )["satisfied"] is True

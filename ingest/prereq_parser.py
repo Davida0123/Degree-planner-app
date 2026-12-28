@@ -1992,28 +1992,6 @@ def _extract_branch_trailing_exclusion(part: str) -> tuple[str, list[str], bool]
     return body, groups, had_comma
 
 
-def _split_and_subclauses(part: str) -> list[str]:
-    semi_subs = split_at_top_level(part, r";")
-    if len(semi_subs) > 1:
-        out: list[str] = []
-        for idx, seg in enumerate(semi_subs):
-            seg_clean = (
-                re.sub(r"^\s*and\b\s*", "", seg, flags=re.IGNORECASE)
-                if idx > 0
-                else seg
-            )
-            seg_and = split_at_top_level(seg_clean, r"\band\b")
-            if (
-                len(seg_and) > 1
-                and len(split_at_top_level(seg_clean, TOP_LEVEL_OR_RE)) == 1
-            ):
-                out.extend(seg_and)
-            else:
-                out.append(seg_clean)
-        return out
-    return split_at_top_level(part, r"\band\b")
-
-
 def _unparen_leading_grade(part: str) -> str | None:
     g, rest = _strip_leading_grade_scope(part.strip())
     if g is None:
@@ -2021,20 +1999,44 @@ def _unparen_leading_grade(part: str) -> str | None:
     return None if rest.strip().startswith("(") else g
 
 
-def _propagated_branch_grade(part: str, op: str) -> str | None:
-    g = _unparen_leading_grade(part)
-    if g is not None:
-        return g
-    if op == "OR":
-        and_subs = _split_and_subclauses(part)
-        if len(and_subs) > 1:
-            last_g: str | None = None
-            for sub in and_subs:
-                sub_g = _unparen_leading_grade(sub)
-                if sub_g is not None:
-                    last_g = sub_g
-            return last_g
-    return None
+def _propagated_branch_grade(part: str) -> str | None:
+    stripped = part.strip()
+    if not stripped:
+        return None
+    if _is_declined_at_least_n(stripped) or _has_unparsed_leading_grade_clause(stripped):
+        return None
+    last_g = _unparen_leading_grade(stripped)
+
+    semi_subs = split_at_top_level(stripped, r";")
+    if len(semi_subs) > 1:
+        for idx, seg in enumerate(semi_subs):
+            seg_clean = (
+                re.sub(r"^\s*(?:and|or)\b\s*", "", seg, flags=re.IGNORECASE)
+                if idx > 0
+                else seg
+            )
+            sub_g = _propagated_branch_grade(seg_clean)
+            if sub_g is not None:
+                last_g = sub_g
+        return last_g
+
+    or_subs = split_at_top_level(stripped, TOP_LEVEL_OR_RE)
+    if len(or_subs) > 1:
+        for sub in or_subs:
+            sub_g = _propagated_branch_grade(sub)
+            if sub_g is not None:
+                last_g = sub_g
+        return last_g
+
+    and_subs = split_at_top_level(stripped, r"\band\b")
+    if len(and_subs) > 1:
+        for sub in and_subs:
+            sub_g = _propagated_branch_grade(sub)
+            if sub_g is not None:
+                last_g = sub_g
+        return last_g
+
+    return last_g
 
 
 def _next_running_grade(
@@ -2058,28 +2060,31 @@ def _parse_branch_list(
     ambiguous_state: dict | None,
     *,
     allow_cr_downgrade: bool = True,
+    outer_prefix_nodes: list[dict] | None = None,
 ) -> list[dict] | None:
+    prefix = list(outer_prefix_nodes) if outer_prefix_nodes else []
     parsed_nodes: list[dict] = []
     running_grade = current_grade
     for k, part in enumerate(parts):
-        if k == 0:
+        if k == 0 and not prefix:
             parsed_nodes.append(
                 _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
             )
             running_grade = _next_running_grade(
                 running_grade,
-                _propagated_branch_grade(part, op),
+                _propagated_branch_grade(part),
                 allow_cr_downgrade=allow_cr_downgrade,
             )
             continue
 
+        all_earlier = prefix + parsed_nodes
         part_body, excl_groups, had_comma = _extract_branch_trailing_exclusion(part)
         if excl_groups:
             part_body_node = _parse_expr(
                 part_body, running_grade, ambiguous_state=ambiguous_state
             )
             earlier_wildcards = [
-                w for n in parsed_nodes for w in _collect_wildcard_nodes(n)
+                w for n in all_earlier for w in _collect_wildcard_nodes(n)
             ]
             curr_wildcards = _collect_wildcard_nodes(part_body_node)
             excl_codes = _extract_codes_from_exclusion_groups(excl_groups)
@@ -2092,13 +2097,16 @@ def _parse_branch_list(
                 )
                 running_grade = _next_running_grade(
                     running_grade,
-                    _propagated_branch_grade(part_body, op),
+                    _propagated_branch_grade(part_body),
                     allow_cr_downgrade=allow_cr_downgrade,
                 )
                 continue
 
             prefix_course_codes = set().union(
-                *(_collect_course_check_codes(n) for n in parsed_nodes + [part_body_node])
+                *(
+                    _collect_course_check_codes(n)
+                    for n in all_earlier + [part_body_node]
+                )
             )
             if any(c in prefix_course_codes for c in excl_codes):
                 return None
@@ -2119,107 +2127,139 @@ def _parse_branch_list(
                 )
             running_grade = _next_running_grade(
                 running_grade,
-                _propagated_branch_grade(part_body, op),
+                _propagated_branch_grade(part_body),
                 allow_cr_downgrade=allow_cr_downgrade,
             )
             continue
 
-        if op == "OR":
-            and_subs = _split_and_subclauses(part)
-            if len(and_subs) == 1:
-                unwrapped_part = _unwrap_expr(part)
-                if unwrapped_part != part.strip() and _is_declined_at_least_n(
+        if PAREN_EXCL_OPEN_RE.search(part):
+            part_stripped = part.strip()
+            unwrapped_part = _unwrap_expr(part)
+            is_syn_group = part_stripped.startswith(_SYN_PAREN_MARK + "(")
+            is_declined_wrap = (
+                unwrapped_part != part_stripped
+                and _is_declined_at_least_n(unwrapped_part)
+            )
+            is_user_paren_wrap = (
+                unwrapped_part != part_stripped
+                and not is_syn_group
+                and not is_declined_wrap
+            )
+            if not is_user_paren_wrap:
+                cand = (
                     unwrapped_part
-                ):
-                    and_subs = _split_and_subclauses(unwrapped_part)
-            if len(and_subs) > 1 and any(
-                _extract_branch_trailing_exclusion(s)[1] for s in and_subs
-            ):
-                sub_nodes: list[dict] = []
-                sub_grade = running_grade
-                for sub in and_subs:
-                    sub_body, sub_groups, sub_comma = _extract_branch_trailing_exclusion(
-                        sub
-                    )
-                    if not sub_groups:
-                        sub_nodes.append(
-                            _parse_expr(
-                                sub, sub_grade, ambiguous_state=ambiguous_state
+                    if (is_syn_group or is_declined_wrap)
+                    else part_stripped
+                )
+                if not _has_unparsed_leading_grade_clause(cand):
+                    sub_op: str | None = None
+                    sub_parts: list[str] = []
+                    sub_grade = running_grade
+                    semi_subs = split_at_top_level(cand, r";")
+                    if len(semi_subs) > 1:
+                        later_subs = semi_subs[1:]
+                        has_semi_or = any(
+                            re.match(r"^\s*or\b", p, re.IGNORECASE) for p in later_subs
+                        )
+                        has_semi_and = any(
+                            re.match(r"^\s*and\b", p, re.IGNORECASE) for p in later_subs
+                        )
+                        first_or_idx = next(
+                            (
+                                idx
+                                for idx, p in enumerate(later_subs)
+                                if re.match(r"^\s*or\b", p, re.IGNORECASE)
+                            ),
+                            None,
+                        )
+                        has_trailing_bare = first_or_idx is not None and any(
+                            not re.match(r"^\s*or\b", p, re.IGNORECASE)
+                            for p in later_subs[first_or_idx + 1 :]
+                        )
+                        if has_semi_or and (has_semi_and or has_trailing_bare):
+                            or_branches = split_at_top_level(cand, r";\s*or\b")
+                            if len(or_branches) > 1:
+                                if ambiguous_state is not None and any(
+                                    len(split_at_top_level(b, r";")) > 1
+                                    for b in or_branches
+                                ):
+                                    ambiguous_state["found"] = True
+                                sub_op = "OR"
+                                scope_g, stripped_0 = _strip_leading_grade_scope(
+                                    or_branches[0]
+                                )
+                                sub_grade = scope_g or running_grade
+                                sub_parts = [stripped_0] + or_branches[1:]
+                        elif has_semi_or and not has_semi_and:
+                            sub_op = "OR"
+                            scope_g, stripped_0 = _strip_leading_grade_scope(
+                                semi_subs[0]
                             )
-                        )
-                        sub_grade = _next_running_grade(
-                            sub_grade,
-                            _unparen_leading_grade(sub),
-                            allow_cr_downgrade=allow_cr_downgrade,
-                        )
-                        continue
-
-                    sub_body_node = _parse_expr(
-                        sub_body, sub_grade, ambiguous_state=ambiguous_state
-                    )
-                    earlier_wildcards = [
-                        w
-                        for n in parsed_nodes + sub_nodes
-                        for w in _collect_wildcard_nodes(n)
-                    ]
-                    curr_wildcards = _collect_wildcard_nodes(sub_body_node)
-                    excl_codes = _extract_codes_from_exclusion_groups(sub_groups)
-
-                    if excl_codes is None:
-                        if earlier_wildcards or sub_comma or not curr_wildcards:
-                            return None
-                        sub_nodes.append(
-                            _parse_expr(
-                                sub, sub_grade, ambiguous_state=ambiguous_state
+                            sub_grade = scope_g or running_grade
+                            sub_parts = [stripped_0] + [
+                                re.sub(r"^\s*or\b\s*", "", p, flags=re.IGNORECASE)
+                                for p in later_subs
+                            ]
+                        else:
+                            sub_op = "AND"
+                            scope_g, stripped_0 = _strip_leading_grade_scope(
+                                semi_subs[0]
                             )
-                        )
-                        sub_grade = _next_running_grade(
-                            sub_grade,
-                            _unparen_leading_grade(sub_body),
-                            allow_cr_downgrade=allow_cr_downgrade,
-                        )
-                        continue
-
-                    prefix_course_codes = set().union(
-                        *(
-                            _collect_course_check_codes(n)
-                            for n in parsed_nodes + sub_nodes + [sub_body_node]
-                        )
-                    )
-                    if any(c in prefix_course_codes for c in excl_codes):
-                        return None
-
-                    if earlier_wildcards:
-                        _apply_exclusions_to_wildcards(
-                            earlier_wildcards + curr_wildcards, excl_codes
-                        )
-                        sub_nodes.append(sub_body_node)
-                    elif curr_wildcards:
-                        _apply_exclusions_to_wildcards(curr_wildcards, excl_codes)
-                        sub_nodes.append(sub_body_node)
-                    elif _count_manual_nodes(sub_body_node) == 0:
-                        return None
+                            sub_grade = scope_g or running_grade
+                            sub_parts = [stripped_0] + [
+                                re.sub(r"^\s*and\b\s*", "", p, flags=re.IGNORECASE)
+                                for p in later_subs
+                            ]
                     else:
-                        sub_nodes.append(
-                            _parse_expr(
-                                sub, sub_grade, ambiguous_state=ambiguous_state
+                        or_subs = split_at_top_level(cand, TOP_LEVEL_OR_RE)
+                        if len(or_subs) > 1:
+                            if ambiguous_state is not None and any(
+                                _has_parseable_rule(p)
+                                and len(split_at_top_level(p, r"\band\b")) > 1
+                                for p in or_subs
+                            ):
+                                ambiguous_state["found"] = True
+                            sub_op = "OR"
+                            sub_parts = or_subs
+                        else:
+                            and_subs = split_at_top_level(cand, r"\band\b")
+                            if len(and_subs) > 1:
+                                sub_op = "AND"
+                                sub_parts = and_subs
+
+                    if sub_op is not None and len(sub_parts) > 1:
+                        should_decompose = True
+                        if _is_declined_at_least_n(cand):
+                            should_decompose = any(
+                                _extract_branch_trailing_exclusion(s)[1]
+                                for s in sub_parts
                             )
-                        )
-                    sub_grade = _next_running_grade(
-                        sub_grade,
-                        _unparen_leading_grade(sub_body),
-                        allow_cr_downgrade=allow_cr_downgrade,
-                    )
-                parsed_nodes.append(_make_logic_node("AND", sub_nodes))
-                running_grade = sub_grade
-                continue
+                        if should_decompose:
+                            sub_children = _parse_branch_list(
+                                cand,
+                                sub_op,
+                                sub_parts,
+                                sub_grade,
+                                ambiguous_state,
+                                allow_cr_downgrade=allow_cr_downgrade,
+                                outer_prefix_nodes=all_earlier,
+                            )
+                            if sub_children is None:
+                                return None
+                            parsed_nodes.append(_make_logic_node(sub_op, sub_children))
+                            running_grade = _next_running_grade(
+                                running_grade,
+                                _propagated_branch_grade(cand),
+                                allow_cr_downgrade=allow_cr_downgrade,
+                            )
+                            continue
 
         parsed_nodes.append(
             _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
         )
         running_grade = _next_running_grade(
             running_grade,
-            _propagated_branch_grade(part, op),
+            _propagated_branch_grade(part),
             allow_cr_downgrade=allow_cr_downgrade,
         )
 
