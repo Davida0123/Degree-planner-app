@@ -638,7 +638,9 @@ def _extract_exclusions(expr: str) -> tuple[list[str], str] | None:
     return _dedupe_preserve_order(excl), re.sub(r"\s+", " ", cleaned).strip()
 
 
-def _parse_at_least_n(expr: str, current_grade: str) -> dict | None:
+def _parse_at_least_n(
+    expr: str, current_grade: str, ambiguous_state: dict | None = None
+) -> dict | None:
     candidate = expr[:-1].strip() if expr.endswith(".") else expr.strip()
     match = re.match(r"^at\s+least\s+(\d+)\s+of\s*\(", candidate, re.IGNORECASE)
     if not match:
@@ -664,7 +666,9 @@ def _parse_at_least_n(expr: str, current_grade: str) -> dict | None:
     parts = split_at_top_level(inner, TOP_LEVEL_OR_RE)
     if len(parts) < 2:
         return None
-    children = [_parse_expr(p, current_grade) for p in parts]
+    children = [
+        _parse_expr(p, current_grade, ambiguous_state=ambiguous_state) for p in parts
+    ]
     return {
         "node_type": "AT_LEAST_N",
         "count": count,
@@ -869,7 +873,9 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
     }
 
 
-def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
+def _parse_expr(
+    expr: str, inherited_grade: str = "D", ambiguous_state: dict | None = None
+) -> dict:
     expr = _unwrap_expr(expr)
     if not _has_parseable_rule(expr):
         return make_course_node(expr)
@@ -884,11 +890,21 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
         if has_semi_or and has_semi_and:
             or_branches = split_at_top_level(expr, r";\s*or\b")
             if len(or_branches) > 1:
+                if ambiguous_state is not None and any(
+                    len(split_at_top_level(branch, r";")) > 1 for branch in or_branches
+                ):
+                    ambiguous_state["found"] = True
                 scope_grade, stripped_first = _strip_leading_grade_scope(or_branches[0])
                 current_grade = scope_grade or inherited_grade
                 branches = [stripped_first] + or_branches[1:]
                 return _make_logic_node(
-                    "OR", [_parse_expr(branch, current_grade) for branch in branches]
+                    "OR",
+                    [
+                        _parse_expr(
+                            branch, current_grade, ambiguous_state=ambiguous_state
+                        )
+                        for branch in branches
+                    ],
                 )
 
         if has_semi_or and not has_semi_and:
@@ -899,7 +915,11 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
                 for part in later_parts
             ]
             return _make_logic_node(
-                "OR", [_parse_expr(branch, current_grade) for branch in cleaned_branches]
+                "OR",
+                [
+                    _parse_expr(branch, current_grade, ambiguous_state=ambiguous_state)
+                    for branch in cleaned_branches
+                ],
             )
 
         scope_grade, stripped_first = _strip_leading_grade_scope(semi_parts[0])
@@ -909,7 +929,11 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
             for part in later_parts
         ]
         return _make_logic_node(
-            "AND", [_parse_expr(clause, current_grade) for clause in clauses]
+            "AND",
+            [
+                _parse_expr(clause, current_grade, ambiguous_state=ambiguous_state)
+                for clause in clauses
+            ],
         )
 
     # 2. Extract leading grade scope and unwrap any newly exposed outer parentheses.
@@ -922,24 +946,39 @@ def _parse_expr(expr: str, inherited_grade: str = "D") -> dict:
         return make_course_node(expr)
 
     if len(split_at_top_level(expr, r";")) > 1:
-        return _parse_expr(expr, current_grade)
+        return _parse_expr(expr, current_grade, ambiguous_state=ambiguous_state)
 
     # 3. Lowest precedence binary operator: OR
     or_parts = split_at_top_level(expr, TOP_LEVEL_OR_RE)
     if len(or_parts) > 1:
+        if ambiguous_state is not None and any(
+            _has_parseable_rule(p) and len(split_at_top_level(p, r"\band\b")) > 1
+            for p in or_parts
+        ):
+            ambiguous_state["found"] = True
         return _make_logic_node(
-            "OR", [_parse_expr(part, current_grade) for part in or_parts]
+            "OR",
+            [
+                _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
+                for part in or_parts
+            ],
         )
 
     # 4. Higher precedence binary operator: AND
     and_parts = split_at_top_level(expr, r"\band\b")
     if len(and_parts) > 1:
         return _make_logic_node(
-            "AND", [_parse_expr(part, current_grade) for part in and_parts]
+            "AND",
+            [
+                _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
+                for part in and_parts
+            ],
         )
 
     # 5. Leaf node: AT_LEAST_N, single COURSE_CHECK, CREDIT_CHECK, LEVEL_CHECK, or fallback MANUAL_APPROVAL
-    at_least_node = _parse_at_least_n(expr, current_grade)
+    at_least_node = _parse_at_least_n(
+        expr, current_grade, ambiguous_state=ambiguous_state
+    )
     if at_least_node is not None:
         return at_least_node
 
@@ -983,19 +1022,23 @@ def _normalize_overrides_dict(data: dict | None) -> dict:
     return {"by_raw": by_raw, "by_course": by_course}
 
 
+def _get_default_overrides() -> dict:
+    global _CACHED_DEFAULT_OVERRIDES
+    if _CACHED_DEFAULT_OVERRIDES is not None:
+        return _CACHED_DEFAULT_OVERRIDES
+    target = DEFAULT_OVERRIDES_PATH
+    if not target.exists():
+        _CACHED_DEFAULT_OVERRIDES = {"by_raw": {}, "by_course": {}}
+        return _CACHED_DEFAULT_OVERRIDES
+    with target.open("r", encoding="utf-8") as f:
+        _CACHED_DEFAULT_OVERRIDES = _normalize_overrides_dict(json.load(f))
+    return _CACHED_DEFAULT_OVERRIDES
+
+
 def load_overrides(path: Path | str | None = None) -> dict:
     """Loads curated prerequisite AST overrides from JSON."""
-    global _CACHED_DEFAULT_OVERRIDES
     if path is None:
-        if _CACHED_DEFAULT_OVERRIDES is not None:
-            return _CACHED_DEFAULT_OVERRIDES
-        target = DEFAULT_OVERRIDES_PATH
-        if not target.exists():
-            _CACHED_DEFAULT_OVERRIDES = {"by_raw": {}, "by_course": {}}
-            return _CACHED_DEFAULT_OVERRIDES
-        with target.open("r", encoding="utf-8") as f:
-            _CACHED_DEFAULT_OVERRIDES = _normalize_overrides_dict(json.load(f))
-        return _CACHED_DEFAULT_OVERRIDES
+        return copy.deepcopy(_get_default_overrides())
 
     target = Path(path)
     if not target.exists():
@@ -1056,12 +1099,15 @@ def _apply_adjacent_course_heuristic(text: str) -> tuple[str, bool]:
     return updated, triggered
 
 
-def _collect_course_checks(node: dict) -> list[str]:
-    if node.get("node_type") == "COURSE_CHECK":
+def _collect_referenced_courses(node: dict) -> list[str]:
+    node_type = node.get("node_type")
+    if node_type == "COURSE_CHECK":
         return [node["course_code"]]
     codes: list[str] = []
+    if node_type in {"LEVEL_CHECK", "CREDIT_CHECK"}:
+        codes.extend(node.get("exclude", []))
     for child in node.get("children", []):
-        codes.extend(_collect_course_checks(child))
+        codes.extend(_collect_referenced_courses(child))
     return codes
 
 
@@ -1079,14 +1125,14 @@ def _validate_known_courses(
     warnings_out: list[dict],
 ) -> None:
     known_set = {re.sub(r"\s+", " ", str(c).strip()).upper() for c in known_courses}
-    for cc in _dedupe_preserve_order(_collect_course_checks(ast)):
+    for cc in _dedupe_preserve_order(_collect_referenced_courses(ast)):
         norm_cc = re.sub(r"\s+", " ", cc.strip()).upper()
         if norm_cc not in known_set:
             warnings_out.append(
                 {
                     "kind": "UNKNOWN_COURSE_CODE",
-                    "course_code": norm_cc,
-                    "referenced_by": referencing_course,
+                    "course_code": referencing_course,
+                    "unknown_course_code": norm_cc,
                     "raw": raw,
                     "detail": f"Referenced course {norm_cc} was not found in known catalog.",
                 }
@@ -1114,7 +1160,7 @@ def parse_prereq_to_ast(
     eff_overrides = (
         _normalize_overrides_dict(overrides)
         if overrides is not None
-        else load_overrides()
+        else _get_default_overrides()
     )
 
     # Layer 1: Curated override map first
@@ -1151,15 +1197,12 @@ def parse_prereq_to_ast(
 
     cleaned = _preprocess_for_ast(cleaned)
 
-    # Layer 4: Log unparenthesized mixed AND/OR ambiguity
-    if (
-        warnings_out is not None
-        and "(" not in raw
-        and ";" not in raw
-        and not QUANTIFIER_RE.search(raw)
-        and re.search(r"\band\b", cleaned, re.IGNORECASE)
-        and re.search(r"\bor\b", cleaned, re.IGNORECASE)
-    ):
+    # Tag trailing grades only at leaf level so MANUAL_APPROVAL never loses grade text.
+    ambiguous_state = {"found": False}
+    ast = _parse_expr(cleaned, inherited_grade="D", ambiguous_state=ambiguous_state)
+
+    # Layer 4: Log structural mixed AND/OR ambiguity found during parsing.
+    if ambiguous_state["found"] and warnings_out is not None:
         warnings_out.append(
             {
                 "kind": "AMBIGUOUS_PRECEDENCE",
@@ -1168,9 +1211,6 @@ def parse_prereq_to_ast(
                 "detail": "Unparenthesized mixed AND/OR without explicit grouping.",
             }
         )
-
-    # Tag trailing grades only at leaf level so MANUAL_APPROVAL never loses grade text.
-    ast = _parse_expr(cleaned, inherited_grade="D")
 
     # Layer 2: Validate extracted course codes against known catalog (without removing legacy codes)
     if known_courses is not None and warnings_out is not None:
@@ -1192,7 +1232,7 @@ def audit_catalog(
     eff_overrides = (
         _normalize_overrides_dict(overrides)
         if overrides is not None
-        else load_overrides()
+        else _get_default_overrides()
     )
     known_courses = set(catalog.keys())
 
@@ -1207,10 +1247,12 @@ def audit_catalog(
 
     for code, info in sorted(catalog.items()):
         raw = info.get("Prerequisites", "N/A") if isinstance(info, dict) else "N/A"
-        if raw and isinstance(raw, str) and raw.strip().lower() != "n/a":
+        raw_stripped = raw.strip() if isinstance(raw, str) else ""
+        is_non_na = bool(raw_stripped) and raw_stripped.lower() != "n/a"
+        if is_non_na:
             non_na_courses += 1
-            if _lookup_override(raw, code, eff_overrides) is not None:
-                override_hits += 1
+        if isinstance(raw, str) and _lookup_override(raw, code, eff_overrides) is not None:
+            override_hits += 1
 
         course_warnings: list[dict] = []
         ast = parse_prereq_to_ast(
@@ -1225,7 +1267,7 @@ def audit_catalog(
             warning_counts[kind] = warning_counts.get(kind, 0) + 1
             all_warnings.append(w)
 
-        if raw and isinstance(raw, str) and raw.strip().lower() != "n/a":
+        if ast.get("node_type") != "NONE":
             manual_cnt = _count_manual_nodes(ast)
             if manual_cnt > 0:
                 courses_with_manual_approval += 1

@@ -760,20 +760,53 @@ def test_layer1_curated_override_map_and_deepcopy():
     assert parse_prereq_to_ast("Anything", course_code="test 999", overrides=custom_overrides) == course(
         "CMPT 101", "B"
     )
-    assert "by_raw" in load_overrides()
+    loaded = load_overrides()
+    assert "by_raw" in loaded
+    loaded["by_raw"].clear()
+    loaded["by_course"]["INJECTED 999"] = course("FAKE 999")
+    loaded_again = load_overrides()
+    assert len(loaded_again["by_raw"]) >= 1
+    assert "INJECTED 999" not in loaded_again["by_course"]
 
 
 def test_layer2_catalog_validation_keeps_legacy_code_and_warns():
     warnings = []
     ast = parse_prereq_to_ast(
         "ACCT 222 or ACCT 322",
+        course_code="ACCT 400",
         known_courses={"ACCT 222"},
         warnings_out=warnings,
     )
     assert ast == logic("OR", course("ACCT 222"), course("ACCT 322"))
     assert len(warnings) == 1
     assert warnings[0]["kind"] == "UNKNOWN_COURSE_CODE"
-    assert warnings[0]["course_code"] == "ACCT 322"
+    assert warnings[0]["course_code"] == "ACCT 400"
+    assert warnings[0]["unknown_course_code"] == "ACCT 322"
+
+    # Also validates excluded course codes inside LEVEL_CHECK and CREDIT_CHECK
+    lvl_warnings = []
+    parse_prereq_to_ast(
+        "a 300-level CMPT course not including CMPT 399",
+        course_code="CMPT 490",
+        known_courses={"CMPT 490"},
+        warnings_out=lvl_warnings,
+    )
+    assert len(lvl_warnings) == 1
+    assert lvl_warnings[0]["kind"] == "UNKNOWN_COURSE_CODE"
+    assert lvl_warnings[0]["course_code"] == "CMPT 490"
+    assert lvl_warnings[0]["unknown_course_code"] == "CMPT 399"
+
+    cr_warnings = []
+    parse_prereq_to_ast(
+        "3 credits of ENGL (not including ENGL 198)",
+        course_code="ENGL 200",
+        known_courses={"ENGL 200"},
+        warnings_out=cr_warnings,
+    )
+    assert len(cr_warnings) == 1
+    assert cr_warnings[0]["kind"] == "UNKNOWN_COURSE_CODE"
+    assert cr_warnings[0]["course_code"] == "ENGL 200"
+    assert cr_warnings[0]["unknown_course_code"] == "ENGL 198"
 
 
 def test_layer3_adjacent_course_heuristic_and_warning():
@@ -795,12 +828,26 @@ def test_layer3_adjacent_course_heuristic_and_warning():
 
 
 def test_layer4_ambiguity_warning_and_audit_catalog(tmp_path):
-    warnings = []
-    parse_prereq_to_ast(
+    # No false positives on unambiguous grade/slash/quantifier inputs
+    for clear_raw in [
+        "CMPT 103 with a minimum grade of B or better and CMPT 200.",
+        "MATH 114 / 115 and STAT 151.",
+        "Minimum grade of C- in two of BCSC 340, BCSC 440, BCSC 441 and consent of the department.",
+    ]:
+        clear_warnings = []
+        parse_prereq_to_ast(clear_raw, warnings_out=clear_warnings)
+        assert [w for w in clear_warnings if w["kind"] == "AMBIGUOUS_PRECEDENCE"] == []
+
+    # No false negatives even when parens, editorial notes, or semicolons are present
+    for ambig_raw in [
         "MSYS 200 and minimum grade of C- in ACCT 222 or ACCT 322.",
-        warnings_out=warnings,
-    )
-    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in warnings)
+        "CMPT 101 or CMPT 103 and MATH 114 (Note: CMPT 103 is preferred).",
+        "(CMPT 101 or CMPT 103) and MATH 114 or STAT 151.",
+        "CMPT 101; CMPT 200 or CMPT 201 and MATH 114.",
+    ]:
+        ambig_warnings = []
+        parse_prereq_to_ast(ambig_raw, warnings_out=ambig_warnings)
+        assert len([w for w in ambig_warnings if w["kind"] == "AMBIGUOUS_PRECEDENCE"]) == 1
 
     sample_catalog = {
         "CMPT 101": {"Prerequisites": "N/A"},
@@ -819,13 +866,43 @@ def test_layer4_ambiguity_warning_and_audit_catalog(tmp_path):
 
     assert report["total_courses"] == 5
     assert report["non_na_courses"] == 4
-    assert report["override_hits"] >= 1
-    assert report["warning_counts"]["AMBIGUOUS_PRECEDENCE"] >= 1
-    assert report["warning_counts"]["HEURISTIC_ADJACENT_COURSES"] >= 1
-    assert report["warning_counts"]["UNKNOWN_COURSE_CODE"] >= 1
+    assert report["pure_structured_asts"] == 3
+    assert report["courses_with_manual_approval"] == 1
+    assert report["manual_approval_nodes"] == 1
+    assert report["override_hits"] == 1
+    assert report["warning_counts"] == {
+        "UNKNOWN_COURSE_CODE": 10,
+        "AMBIGUOUS_PRECEDENCE": 1,
+        "HEURISTIC_ADJACENT_COURSES": 1,
+    }
+    assert all(
+        {"kind", "course_code", "raw", "detail"} <= set(w.keys())
+        for w in report["warnings"]
+    )
+    assert all(
+        w["course_code"] in sample_catalog for w in report["warnings"]
+    )
     assert log_path.exists()
     written = json.loads(log_path.read_text(encoding="utf-8"))
     assert written["warning_counts"] == report["warning_counts"]
+
+    # Whitespace-only strings are not non-N/A; by_course override on N/A is counted.
+    edge_catalog = {
+        "BLANK 100": {"Prerequisites": "   "},
+        "OVER 100": {"Prerequisites": "N/A"},
+    }
+    edge_overrides = {
+        "by_raw": {},
+        "by_course": {"OVER 100": course("BLANK 100", "D")},
+    }
+    edge_report = audit_catalog(edge_catalog, overrides=edge_overrides)
+    assert edge_report["total_courses"] == 2
+    assert edge_report["non_na_courses"] == 0
+    assert edge_report["pure_structured_asts"] == 1
+    assert edge_report["courses_with_manual_approval"] == 0
+    assert edge_report["manual_approval_nodes"] == 0
+    assert edge_report["override_hits"] == 1
+    assert edge_report["warning_counts"] == {}
 
 
 def test_at_least_n_never_swallows_adjacent_and_clause():
