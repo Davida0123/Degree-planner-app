@@ -934,3 +934,123 @@ def test_manual_approval_preserves_trailing_grade_text_and_misc_normalizations()
     assert parse_prereq_to_ast(
         "One of the following courses: CMPT 101, CMPT 103, or CMPT 200."
     ) == logic("OR", course("CMPT 101"), course("CMPT 103"), course("CMPT 200"))
+
+
+def test_dept_lists_exclude_and_and_lowercase_english_words():
+    assert parse_prereq_to_ast("6 credits of ANTH and SOCI courses.") == credit_check(
+        6.0, ["ANTH", "SOCI"]
+    )
+    assert parse_prereq_to_ast(
+        "6 credits of any combination of ANTH, PSYC, and SOCI."
+    ) == credit_check(6.0, ["ANTH", "PSYC", "SOCI"])
+
+    ast_core_open = parse_prereq_to_ast("6 credits of core or open courses.")
+    assert ast_core_open == logic(
+        "OR",
+        manual("6 credits of core"),
+        manual("open courses."),
+    )
+    assert "CORE" not in json.dumps(ast_core_open)
+    assert "OPEN" not in json.dumps(ast_core_open)
+    assert parse_prereq_to_ast("any arts or fine course.") == manual(
+        "any arts or fine course."
+    )
+
+
+def test_or_higher_and_multi_level_or_keep_department_restriction():
+    ast_higher_lvl = parse_prereq_to_ast("Minimum grade of C- in a 300-level or higher CMPT course.")
+    assert ast_higher_lvl == level_check(["CMPT"], 300, 999, 1, "C-")
+    assert evaluate_ast(ast_higher_lvl, {"ENGL 301": "A+"})["satisfied"] is False
+    assert evaluate_ast(ast_higher_lvl, {"CMPT 305": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_higher_lvl, {"CMPT 491": "C-"})["satisfied"] is True
+
+    ast_higher_cr = parse_prereq_to_ast("6 credits of 200-level or higher CMPT courses.")
+    assert ast_higher_cr == credit_check(6.0, ["CMPT"], 200, 999, "D")
+    assert evaluate_ast(ast_higher_cr, {"ENGL 201": "A", "ENGL 202": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_higher_cr, {"CMPT 200": "D", "CMPT 401": "D"})["satisfied"] is True
+
+    ast_multi_lvl = parse_prereq_to_ast("Minimum grade of C- in a 200-level or 300-level CMPT course.")
+    assert ast_multi_lvl == level_check(["CMPT"], 200, 399, 1, "C-")
+    assert evaluate_ast(ast_multi_lvl, {"ENGL 201": "A+"})["satisfied"] is False
+    assert evaluate_ast(ast_multi_lvl, {"CMPT 401": "A+"})["satisfied"] is False
+    assert evaluate_ast(ast_multi_lvl, {"CMPT 200": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_multi_lvl, {"CMPT 305": "C-"})["satisfied"] is True
+
+    assert parse_prereq_to_ast(
+        "Minimum grade of C- in any 200 or 300-level CMPT course."
+    ) == level_check(["CMPT"], 200, 399, 1, "C-")
+    assert parse_prereq_to_ast(
+        "Minimum grade of C- in any 100- or 200-level HIST course."
+    ) == level_check(["HIST"], 100, 299, 1, "C-")
+
+    ast_non_contig = parse_prereq_to_ast(
+        "Minimum grade of C- in a 100-level or 300-level CMPT course."
+    )
+    assert ast_non_contig == logic(
+        "OR",
+        level_check(["CMPT"], 100, 199, 1, "C-"),
+        level_check(["CMPT"], 300, 399, 1, "C-"),
+    )
+    assert evaluate_ast(ast_non_contig, {"CMPT 200": "A+"})["satisfied"] is False
+    assert evaluate_ast(ast_non_contig, {"ENGL 101": "A+"})["satisfied"] is False
+    assert evaluate_ast(ast_non_contig, {"CMPT 101": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_non_contig, {"CMPT 305": "C-"})["satisfied"] is True
+
+    # BIOL 315 must never allow two unrelated 200-level courses to satisfy it.
+    ast_biol_315 = parse_prereq_to_ast(
+        "Minimum grades of C- in two 200-level or higher Biological Sciences courses "
+        "(BICM, BIOL, BOTN, GENE, or ZOOL), of which one must be BIOL 207 or BIOL 208."
+    )
+    assert evaluate_ast(ast_biol_315, {"ENGL 201": "A", "ENGL 202": "A"})["satisfied"] is False
+
+
+def test_exclusions_never_swallow_required_courses_or_drop_non_courses():
+    ast_lvl_and = parse_prereq_to_ast(
+        "a 300-level CMPT course not including CMPT 310 and STAT 266."
+    )
+    assert ast_lvl_and == logic(
+        "AND",
+        level_check(["CMPT"], 300, 399, 1, "D", ["CMPT 310"]),
+        course("STAT 266", "D"),
+    )
+    assert evaluate_ast(ast_lvl_and, {"CMPT 305": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_lvl_and, {"CMPT 305": "A", "STAT 266": "D"})["satisfied"] is True
+
+    ast_cr_and = parse_prereq_to_ast("3 credits of ENGL not including ENGL 108 and CMPT 101.")
+    assert ast_cr_and == logic(
+        "AND",
+        credit_check(3.0, ["ENGL"], min_grade="D", exclude=["ENGL 108"]),
+        course("CMPT 101", "D"),
+    )
+    assert evaluate_ast(ast_cr_and, {"ENGL 102": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_cr_and, {"ENGL 102": "A", "CMPT 101": "D"})["satisfied"] is True
+
+    assert parse_prereq_to_ast(
+        "3 credits of ENGL (not including creative writing courses)."
+    ) == manual("3 credits of ENGL (not including creative writing courses)")
+    assert parse_prereq_to_ast(
+        "3 credits of ENGL (not including ENGL 108 or creative writing courses)."
+    ) == manual("3 credits of ENGL (not including ENGL 108 or creative writing courses)")
+
+    assert parse_prereq_to_ast(
+        "3 credits of ENGL (not including ENGL 108 and ENGL 111)."
+    ) == credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"])
+
+    assert parse_prereq_to_ast(
+        "Minimum grades of C- in ENGL 102 and in three credits of university ENGL, "
+        "not including ENGL 108, ENGL 111, ENGL 199, or ENGL 211."
+    ) == logic(
+        "AND",
+        course("ENGL 102", "C-"),
+        credit_check(
+            3.0, ["ENGL"], min_grade="C-", exclude=["ENGL 108", "ENGL 111", "ENGL 199", "ENGL 211"]
+        ),
+    )
+
+
+def test_zero_counts_credits_and_banned_keywords_with_exclusions_fall_back_manual():
+    assert parse_prereq_to_ast("0 300-level CMPT courses") == manual("0 300-level CMPT courses")
+    assert parse_prereq_to_ast("0 credits of CMPT") == manual("0 credits of CMPT")
+    assert parse_prereq_to_ast(
+        "a 300-level CMPT course with a lab not including CMPT 310"
+    ) == manual("a 300-level CMPT course with a lab (not including CMPT 310)")

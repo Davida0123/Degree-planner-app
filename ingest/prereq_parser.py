@@ -464,38 +464,69 @@ def _unwrap_expr(expr: str) -> str:
     return _strip_outer_parens(cleaned)
 
 
+def _protect_level_ranges(text: str) -> str:
+    """Collapse multi-level 'or' phrases into range ('100-300 level') or slash ('100/300-level') tokens."""
+    def _replace_three(match: re.Match) -> str:
+        n1, n2, n3 = int(match.group(1)), int(match.group(2)), int(match.group(3))
+        if n2 == n1 + 100 and n3 == n2 + 100:
+            return f"{n1}-{n3} level"
+        return f"{n1}/{n2}/{n3}-level"
+
+    def _replace_two(match: re.Match) -> str:
+        n1, n2 = int(match.group(1)), int(match.group(2))
+        if n2 == n1 + 100:
+            return f"{n1}-{n2} level"
+        return f"{n1}/{n2}-level"
+
+    updated = re.sub(
+        r"\b(\d00)(?:\s*-?\s*level|-)?\s*,\s*(\d00)(?:\s*-?\s*level|-)?\s*(?:,\s*)?or\s+(\d00)\s*-?\s*level\b",
+        _replace_three,
+        text,
+        flags=re.IGNORECASE,
+    )
+    updated = re.sub(
+        r"\b(\d00)(?:\s*-?\s*level|-)?\s+or\s+(\d00)\s*-?\s*level\b",
+        _replace_two,
+        updated,
+        flags=re.IGNORECASE,
+    )
+    return updated
+
+
 def _protect_dept_lists(text: str) -> str:
-    """Join multi-department lists in level/credit phrases with '/' so 'or' does not split them."""
+    """Join multi-department lists in level/credit phrases with '/' so 'or'/'and' do not split them."""
+    level_spec = r"(?:\s+\d{3}(?:(?:\s*-\s*|/)\d{3})*\s*-?\s*(?i:level)(?:\s+(?i:or\s+(?:higher|above)))?)?"
     dept_list_re = re.compile(
-        r"\b("
-        r"any(?:\s+\d{3}(?:\s*-\s*\d{3})?\s*[-]?\s*level)?"
-        r"|(?:\d+|one|two|three|four|five|six|nine|twelve|fifteen|eighteen|twenty|thirty|forty-five|sixty)"
-        r"\s+credits?\s+(?:of|in)(?:\s+any(?:\s+combination\s+of)?)?"
-        r")\s+"
-        r"([A-Z]{3,4}(?!\s*\d{3})(?:\s*(?:,|/|\bor\b|\band\b)\s*[A-Z]{3,4}(?!\s*\d{3}))+)"
-        r"(?=\s+(?:courses?|not\s+including)\b|\s*[.,;)]|\s*$)",
-        re.IGNORECASE,
+        rf"\b("
+        rf"(?i:any|a|an|one|two|three|four|five|six|\d+){level_spec}"
+        rf"|(?:\d+(?:\.\d+)?|(?i:one|two|three|four|five|six|nine|twelve|fifteen|eighteen|twenty|thirty|forty-five|sixty))"
+        rf"\s+(?i:credits?\s+(?:of|in))(?:\s+(?i:any(?:\s+combination\s+of)?|university))?{level_spec}"
+        rf")\s+"
+        rf"({DEPT_TOKEN_PATTERN}(?!\s*\d{{3}})(?:\s*(?:,\s*(?i:or|and)\b|,|/|\b(?i:or|and)\b)\s*{DEPT_TOKEN_PATTERN}(?!\s*\d{{3}}))+)"
+        rf"(?=\s+(?i:courses?|coursework|not\s+including|and|or)\b|\s*[.,;)]|\s*$)"
     )
 
     def _join_depts(match: re.Match) -> str:
         prefix = match.group(1)
-        depts = re.findall(r"[A-Z]{3,4}", match.group(2).upper())
+        depts = re.findall(rf"\b{DEPT_TOKEN_PATTERN}\b", match.group(2))
         return f"{prefix} {'/'.join(depts)}"
 
     return dept_list_re.sub(_join_depts, text)
 
 
 def _protect_exclusions(text: str) -> str:
-    """Wrap unparenthesized 'not including ...' course lists in parentheses."""
+    """Wrap unparenthesized 'not including ...' OR-only course lists in parentheses."""
     excl_re = re.compile(
-        r"(?<!\()\bnot\s+including\s+"
-        r"((?:[A-Za-z]{3,4}\s+\d{3}(?![A-Za-z0-9])(?:\s*(?:,|or|and)\s*)?)+)",
-        re.IGNORECASE,
+        rf"(?<!\()\b(?i:not\s+including)\s+"
+        rf"({COURSE_CODE_PATTERN}(?:\s+\b(?i:or)\b\s+{COURSE_CODE_PATTERN})*)"
     )
-    return excl_re.sub(
-        lambda m: f"(not including {m.group(1).strip()})",
-        text,
-    )
+
+    def _wrap(match: re.Match) -> str:
+        if re.search(r"\(\s*$", text[:match.start()]):
+            return match.group(0)
+        return f"(not including {match.group(1).strip()})"
+
+    return excl_re.sub(_wrap, text)
 
 
 def _group_at_least_n(text: str) -> str:
@@ -568,6 +599,7 @@ def _preprocess_for_ast(text: str) -> str:
     if not cleaned or not _has_parseable_rule(cleaned):
         cleaned = text
     cleaned = re.sub(r"\s*,?\s+\bplus\b\s+", " and ", cleaned, flags=re.IGNORECASE)
+    cleaned = _protect_level_ranges(cleaned)
     cleaned = _protect_dept_lists(cleaned)
     cleaned = _protect_exclusions(cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
@@ -581,17 +613,28 @@ def _parse_number_or_word(token: str) -> int | None:
     return WORD_TO_INT.get(low)
 
 
-def _extract_exclusions(expr: str) -> tuple[list[str], str]:
+EXCLUSION_COURSE_LIST_RE = re.compile(
+    rf"^\s*{COURSE_CODE_PATTERN}"
+    rf"(?:\s*(?:,\s*(?i:and|or)\b|,|/|\b(?i:and|or)\b)\s*{COURSE_CODE_PATTERN})*\s*\.?\s*$"
+)
+
+
+def _extract_exclusions(expr: str) -> tuple[list[str], str] | None:
     excl: list[str] = []
     cleaned = expr
     for pat in (
-        r"\(\s*not\s+including\s+([^)]+)\)",
-        r",?\s*\bnot\s+including\s+([^.;)]+)",
+        r",?\s*\(\s*(?i:not\s+including)\s+([^)]+)\)",
+        r",?\s*\b(?i:not\s+including)\s+([^.;)]+)",
     ):
-        for match in re.finditer(pat, cleaned, re.IGNORECASE):
-            for c in COURSE_CODE_RE.finditer(match.group(1)):
-                excl.append(f"{c.group(1).upper()} {c.group(2)}")
-        cleaned = re.sub(pat, "", cleaned, flags=re.IGNORECASE)
+        for match in re.finditer(pat, cleaned):
+            inner = match.group(1)
+            if not EXCLUSION_COURSE_LIST_RE.fullmatch(inner):
+                return None
+            codes = [f"{c.group(1)} {c.group(2)}" for c in COURSE_CODE_RE.finditer(inner)]
+            if not codes:
+                return None
+            excl.extend(codes)
+        cleaned = re.sub(pat, "", cleaned)
     return _dedupe_preserve_order(excl), re.sub(r"\s+", " ", cleaned).strip()
 
 
@@ -635,16 +678,16 @@ def _parse_credit_check(expr: str, current_grade: str) -> dict | None:
     # Guard against high school / program prose or four-digit codes like CSE 2120
     if re.search(r"\b[A-Za-z]{3,4}\s+\d{4}\b", expr):
         return None
+
+    excl_res = _extract_exclusions(expr)
+    if excl_res is None:
+        return None
+    exclude, body = excl_res
     if re.search(
-        r"\b(?:non-|standing|student|program|major|minor|consent|permission|approval|relevant|senior|junior|intermediate)\b",
-        expr,
+        r"\b(?:non-|standing|student|program|major|minor|consent|permission|approval|relevant|senior|junior|intermediate|including)\b",
+        body,
         re.IGNORECASE,
     ):
-        return None
-
-    exclude, body = _extract_exclusions(expr)
-    # If there's still a positive "including" clause, leave as MANUAL_APPROVAL
-    if re.search(r"\bincluding\b", body, re.IGNORECASE):
         return None
 
     body = body.rstrip(".").strip()
@@ -663,6 +706,8 @@ def _parse_credit_check(expr: str, current_grade: str) -> dict | None:
         min_credits = float(WORD_TO_INT[raw_num])
     else:
         min_credits = float(raw_num)
+    if min_credits <= 0:
+        return None
 
     rest = credit_match.group(2).strip()
     rest = re.sub(
@@ -675,15 +720,17 @@ def _parse_credit_check(expr: str, current_grade: str) -> dict | None:
     min_level: int | None = None
     max_level: int | None = None
     lvl_match = re.match(
-        r"^(\d00)(?:\s*-\s*(\d00))?\s*[-]?\s*level(?:\s+or\s+higher)?\s*",
+        r"^(\d00)(?:(?:\s*-\s*|/)(\d00))?(?:/\d00)*\s*[-]?\s*level(?:\s+or\s+(?:higher|above))?\s*",
         rest,
         re.IGNORECASE,
     )
     if lvl_match:
+        if "/" in lvl_match.group(0):
+            return None
         min_level = int(lvl_match.group(1))
         if lvl_match.group(2):
             max_level = int(lvl_match.group(2)) + 99
-        elif re.search(r"\bor\s+higher\b", lvl_match.group(0), re.IGNORECASE):
+        elif re.search(r"\bor\s+(?:higher|above)\b", lvl_match.group(0), re.IGNORECASE):
             max_level = 999
         else:
             max_level = min_level + 99
@@ -692,7 +739,7 @@ def _parse_credit_check(expr: str, current_grade: str) -> dict | None:
     departments: list[str] = []
     if rest:
         dept_match = re.match(
-            r"^([A-Z]{3,4}(?:/[A-Z]{3,4})*)\b(.*)$",
+            rf"^({DEPT_TOKEN_PATTERN}(?:/{DEPT_TOKEN_PATTERN})*)\b(.*)$",
             rest,
         )
         if dept_match:
@@ -717,14 +764,18 @@ def _parse_credit_check(expr: str, current_grade: str) -> dict | None:
 def _parse_level_check(expr: str, current_grade: str) -> dict | None:
     if CREDIT_HINT_RE.search(expr):
         return None
+
+    excl_res = _extract_exclusions(expr)
+    if excl_res is None:
+        return None
+    exclude, body = excl_res
     if re.search(
         r"\b(?:standing|admission|student|program|major|minor|consent|permission|approval|preference|recommended|lab|relevant|topic|including)\b",
-        expr,
+        body,
         re.IGNORECASE,
-    ) and not re.search(r"\bnot\s+including\b", expr, re.IGNORECASE):
+    ):
         return None
 
-    exclude, body = _extract_exclusions(expr)
     body = body.rstrip(".").strip()
     if not body:
         return None
@@ -750,27 +801,34 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
     min_level = 100
     max_level = 999
     has_level = False
+    discrete_levels: list[int] | None = None
 
     lvl_match = re.match(
-        r"^(\d00)(?:\s*-\s*(\d00))?\s*[-]?\s*level(?:\s+or\s+higher)?\b\s*",
+        r"^(\d00(?:(?:\s*-\s*|/)\d00)*)\s*[-]?\s*level(?:\s+courses?)?(?:\s+or\s+(?:higher|above))?\b\s*",
         body,
         re.IGNORECASE,
     )
     if lvl_match:
         has_level = True
-        min_level = int(lvl_match.group(1))
-        if lvl_match.group(2):
-            max_level = int(lvl_match.group(2)) + 99
-        elif re.search(r"\bor\s+higher\b", lvl_match.group(0), re.IGNORECASE):
+        lvl_spec = lvl_match.group(1)
+        if "/" in lvl_spec:
+            discrete_levels = [int(lv) for lv in lvl_spec.split("/")]
+        elif "-" in lvl_spec:
+            lo_s, hi_s = re.split(r"\s*-\s*", lvl_spec, maxsplit=1)
+            min_level = int(lo_s)
+            max_level = int(hi_s) + 99
+        elif re.search(r"\bor\s+(?:higher|above)\b", lvl_match.group(0), re.IGNORECASE):
+            min_level = int(lvl_spec)
             max_level = 999
         else:
+            min_level = int(lvl_spec)
             max_level = min_level + 99
         body = body[lvl_match.end():].strip()
 
     # Handle "a 100-level course in ANTH" vs "a 300-level CMPT course" vs "any CMPT/ENGL course"
-    body = re.sub(r"^courses?\s+(?:in|of)\s+", "", body, flags=re.IGNORECASE).strip()
+    body = re.sub(r"^(?:courses?\s+)?(?:in|of)\s+", "", body, flags=re.IGNORECASE).strip()
     departments: list[str] = []
-    dept_match = re.match(r"^([A-Z]{3,4}(?:/[A-Z]{3,4})*)\b(.*)$", body)
+    dept_match = re.match(rf"^({DEPT_TOKEN_PATTERN}(?:/{DEPT_TOKEN_PATTERN})*)\b(.*)$", body)
     if dept_match:
         departments = dept_match.group(1).split("/")
         body = dept_match.group(2).strip()
@@ -780,6 +838,25 @@ def _parse_level_check(expr: str, current_grade: str) -> dict | None:
         return None
     if not has_level and not departments:
         return None
+
+    if discrete_levels is not None:
+        if count != 1:
+            return None
+        return _make_logic_node(
+            "OR",
+            [
+                {
+                    "node_type": "LEVEL_CHECK",
+                    "departments": departments,
+                    "min_level": lv,
+                    "max_level": lv + 99,
+                    "count": 1,
+                    "min_grade": current_grade,
+                    "exclude": list(exclude),
+                }
+                for lv in discrete_levels
+            ],
+        )
 
     return {
         "node_type": "LEVEL_CHECK",
