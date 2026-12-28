@@ -21,6 +21,21 @@ GRADE_TOKEN_PATTERN = r"(?:CR|[A-C][+-]?|D\+?)"
 GRADE_CAPTURE_PATTERN = r"(CR|[A-C][+-]?|D\+?)"
 GRADE_TAG_RE = re.compile(rf"__GRADE_{GRADE_CAPTURE_PATTERN}__")
 TOP_LEVEL_OR_RE = r"\bor\b(?!\s+(?:better|higher|above)\b)"
+AT_LEAST_N_COUNT_PATTERN = r"(?:two|three|four|five|six|\d+)"
+AT_LEAST_N_PAREN_START_RE = re.compile(
+    rf"^\s*at\s+least\s+({AT_LEAST_N_COUNT_PATTERN})\s+of\s*\(",
+    re.IGNORECASE,
+)
+EXCLUSION_COURSE_LIST_RE = re.compile(
+    rf"^\s*{COURSE_CODE_PATTERN}"
+    rf"(?:\s*(?:,\s*(?i:and|or)\b|,|/|\b(?i:and|or)\b)\s*{COURSE_CODE_PATTERN})*\s*\.?\s*$"
+)
+NOT_INCLUDING_RE = re.compile(r"\bnot\s+including\b", re.IGNORECASE)
+STANDALONE_PREREQ_START_RE = re.compile(
+    r"^(?:(?:a|an|any|one|two|three|four|five|six|\d+(?:\.\d+)?)\s+(?:[1-9]00\b|credits?\b)"
+    r"|completion\s+of\b|minimum\s+(?:grades?\s+of|of)\b|at\s+least\s+)",
+    re.IGNORECASE,
+)
 
 
 def _normalize_dashes(text: str) -> str:
@@ -49,7 +64,7 @@ TRAILING_GRADE_RE = re.compile(
     r"(?:(?i:with\s+(?:a\s+)?(?:minimum\s+)?grade\s+of\s+)"
     r"|(?i:with\s+(?:a\s+)?))"
     + GRADE_CAPTURE_PATTERN
-    + r"(?:\s+(?i:or\s+(?:better|higher)))?"
+    + r"(?:\s+(?i:or\s+(?:better|higher|above)))?"
     r"(?=\s|$|[),;.])"
 )
 EDITORIAL_NOTE_START_RE = re.compile(r"\(\s*Note\s*:", re.IGNORECASE)
@@ -133,7 +148,7 @@ def _has_parseable_rule(text: str) -> bool:
         _has_course_code(text)
         or bool(LEVEL_HINT_RE.search(text))
         or bool(CREDIT_HINT_RE.search(text))
-        or bool(re.match(r"^\s*at\s+least\s+\d+\s+of\s*\(", text, re.IGNORECASE))
+        or bool(AT_LEAST_N_PAREN_START_RE.match(text))
     )
 
 
@@ -239,7 +254,7 @@ def _group_quantifiers(text: str) -> str:
 
         inner = _group_quantifiers(trimmed_span)
         has_top_or = len(split_at_top_level(inner, TOP_LEVEL_OR_RE)) > 1
-        if has_top_or and (_has_course_code(inner) or "(" in inner):
+        if has_top_or and (_has_parseable_rule(inner) or "(" in inner):
             inner_unwrapped = _strip_outer_parens(inner)
             out.append(f"({inner_unwrapped}){trailing_period}{trailing_ws}")
             i = span_end
@@ -320,9 +335,12 @@ def normalize_prereq_str(raw_txt: str) -> str:
     # 5b. Group N-of-M course lists before converting remaining commas to implicit AND.
     text = _group_at_least_n(text)
 
+    # 5c. Wrap unparenthesized 'not including ...' spans before converting commas to implicit AND.
+    text = _protect_exclusions(text)
+
     # 6. Convert remaining standard commas between courses/groups to 'and' (Implicit AND)
     text = re.sub(
-        rf"(\b{COURSE_CODE_PATTERN}|\))\s*,\s*(?=\b{COURSE_CODE_PATTERN}|\(|(?i:at\s+least\s+\d+\s+of\s*\())",
+        rf"(\b{COURSE_CODE_PATTERN}|\))\s*,\s*(?=\b{COURSE_CODE_PATTERN}|\(|(?i:at\s+least\s+{AT_LEAST_N_COUNT_PATTERN}\s+of\s*\())",
         r"\1 and ",
         text,
     )
@@ -441,7 +459,7 @@ def _make_logic_node(op: str, children: list[dict]) -> dict:
 def _clean_dangling_connectors(expr: str) -> str:
     cleaned = expr.strip()
     patterns = [
-        rf"^(?i:in|for)\s+(?:(?i:any)\s+)?(?=\(|{COURSE_CODE_PATTERN}|(?i:at\s+least\s+\d+\s+of\s*\())",
+        rf"^(?i:in|for)\s+(?:(?i:any)\s+)?(?=\(|{COURSE_CODE_PATTERN}|(?i:at\s+least\s+{AT_LEAST_N_COUNT_PATTERN}\s+of\s*\())",
         rf"^(?i:in|for)\s+(?=(?:(?i:a|an|any|one|two|three|four|five|six|nine|twelve|fifteen|eighteen|twenty|thirty|forty-five|sixty)|\d+(?:\.\d+)?)\s*(?:\d{{3}}(?:(?:\s*-\s*|/)\d{{3}})*\s*[-]?\s*(?i:level)|(?i:credits?\b)|(?i:a|an|any)\s|\s*{DEPT_TOKEN_PATTERN}(?:/{DEPT_TOKEN_PATTERN})*\s+(?i:courses?)))",
         r"^(?i:each\s+of|all\s+of|the\s+following(?:\s+courses)?\s*[:;])\s*",
         r"^(?i:at\s+least)\s+(?=\()",
@@ -515,18 +533,89 @@ def _protect_dept_lists(text: str) -> str:
 
 
 def _protect_exclusions(text: str) -> str:
-    """Wrap unparenthesized 'not including ...' OR-only course lists in parentheses."""
-    excl_re = re.compile(
-        rf"(?<!\()\b(?i:not\s+including)\s+"
-        rf"({COURSE_CODE_PATTERN}(?:\s+\b(?i:or)\b\s+{COURSE_CODE_PATTERN})*)"
-    )
+    """Wrap unparenthesized 'not including ...' clauses in parentheses before comma->AND."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        match = NOT_INCLUDING_RE.search(text, i)
+        if not match:
+            out.append(text[i:])
+            break
+        start = match.start()
+        if re.search(r"\(\s*$", text[:start]):
+            out.append(text[i:match.end()])
+            i = match.end()
+            continue
 
-    def _wrap(match: re.Match) -> str:
-        if re.search(r"\(\s*$", text[:match.start()]):
-            return match.group(0)
-        return f"(not including {match.group(1).strip()})"
+        out.append(text[i:start])
+        j = match.end()
+        rel_depth = 0
+        seen_or = False
+        span_end = len(text)
+        while j < len(text):
+            ch = text[j]
+            if ch == "(":
+                rel_depth += 1
+                j += 1
+            elif ch == ")":
+                if rel_depth == 0:
+                    span_end = j
+                    break
+                rel_depth -= 1
+                j += 1
+            elif rel_depth == 0:
+                if ch in ";.":
+                    span_end = j
+                    break
+                if ch == ",":
+                    next_start = text[j + 1:].lstrip()
+                    if (
+                        seen_or
+                        and EXCLUSION_COURSE_LIST_RE.fullmatch(text[match.end():j].strip())
+                        and (
+                            re.match(rf"^{COURSE_CODE_PATTERN}", next_start)
+                            or next_start.startswith("(")
+                            or AT_LEAST_N_PAREN_START_RE.match(next_start)
+                        )
+                    ):
+                        span_end = j
+                        break
+                    j += 1
+                    continue
+                if j == 0 or not text[j - 1].isalnum():
+                    and_match = re.match(r"\band\b", text[j:], re.IGNORECASE)
+                    if and_match:
+                        span_end = j
+                        break
+                    or_match = re.match(r"\bor\b", text[j:], re.IGNORECASE)
+                    if or_match:
+                        so_far = text[match.end():j].strip()
+                        after_or = text[j + or_match.end():].lstrip()
+                        if (
+                            EXCLUSION_COURSE_LIST_RE.fullmatch(so_far)
+                            and STANDALONE_PREREQ_START_RE.match(after_or)
+                        ):
+                            span_end = j
+                            break
+                        if EXCLUSION_COURSE_LIST_RE.fullmatch(so_far):
+                            seen_or = True
+                        j += or_match.end()
+                        continue
+                j += 1
+            else:
+                j += 1
 
-    return excl_re.sub(_wrap, text)
+        raw_span = text[match.end():span_end]
+        trailing_ws_len = len(raw_span) - len(raw_span.rstrip())
+        trailing_ws = raw_span[len(raw_span) - trailing_ws_len:] if trailing_ws_len else ""
+        trimmed = raw_span.strip()
+        if trimmed:
+            out.append(f"(not including {trimmed}){trailing_ws}")
+        else:
+            out.append(text[start:span_end])
+        i = span_end
+
+    return "".join(out)
 
 
 def _group_at_least_n(text: str) -> str:
@@ -584,7 +673,15 @@ def _group_at_least_n(text: str) -> str:
                 seen_or = True
             pos = next_start
 
-        if len(items) >= 2:
+        and_follow = re.match(r"^\s*(?:,\s*)?\band\b\s*", text[end_pos:], re.IGNORECASE)
+        and_course_follows = bool(
+            and_follow and item_re.match(text[end_pos + and_follow.end():])
+        )
+        if (
+            len(items) >= 2
+            and len(items) >= count
+            and not (not seen_or and len(items) == count and and_course_follows)
+        ):
             out.append(f"at least {count} of ({' or '.join(items)})")
             i = end_pos
         else:
@@ -601,7 +698,6 @@ def _preprocess_for_ast(text: str) -> str:
     cleaned = re.sub(r"\s*,?\s+\bplus\b\s+", " and ", cleaned, flags=re.IGNORECASE)
     cleaned = _protect_level_ranges(cleaned)
     cleaned = _protect_dept_lists(cleaned)
-    cleaned = _protect_exclusions(cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
 
@@ -611,12 +707,6 @@ def _parse_number_or_word(token: str) -> int | None:
     if low.isdigit():
         return int(low)
     return WORD_TO_INT.get(low)
-
-
-EXCLUSION_COURSE_LIST_RE = re.compile(
-    rf"^\s*{COURSE_CODE_PATTERN}"
-    rf"(?:\s*(?:,\s*(?i:and|or)\b|,|/|\b(?i:and|or)\b)\s*{COURSE_CODE_PATTERN})*\s*\.?\s*$"
-)
 
 
 def _extract_exclusions(expr: str) -> tuple[list[str], str] | None:
@@ -642,11 +732,11 @@ def _parse_at_least_n(
     expr: str, current_grade: str, ambiguous_state: dict | None = None
 ) -> dict | None:
     candidate = expr[:-1].strip() if expr.endswith(".") else expr.strip()
-    match = re.match(r"^at\s+least\s+(\d+)\s+of\s*\(", candidate, re.IGNORECASE)
+    match = AT_LEAST_N_PAREN_START_RE.match(candidate)
     if not match:
         return None
-    count = int(match.group(1))
-    if count <= 0:
+    count = _parse_number_or_word(match.group(1))
+    if count is None or count <= 0:
         return None
     open_idx = match.end() - 1
     depth = 0
@@ -664,7 +754,7 @@ def _parse_at_least_n(
         return None
     inner = candidate[open_idx + 1 : -1].strip()
     parts = split_at_top_level(inner, TOP_LEVEL_OR_RE)
-    if len(parts) < 2:
+    if len(parts) < 2 or count > len(parts):
         return None
     children = [
         _parse_expr(p, current_grade, ambiguous_state=ambiguous_state) for p in parts
@@ -947,6 +1037,10 @@ def _parse_expr(
 
     if len(split_at_top_level(expr, r";")) > 1:
         return _parse_expr(expr, current_grade, ambiguous_state=ambiguous_state)
+
+    # Keep declined/unparenthesized N-of-M lists intact as MANUAL_APPROVAL instead of splitting them.
+    if AT_LEAST_N_PREFIX_RE.match(expr) and not AT_LEAST_N_PAREN_START_RE.match(expr):
+        return make_course_node(expr)
 
     # 3. Lowest precedence binary operator: OR
     or_parts = split_at_top_level(expr, TOP_LEVEL_OR_RE)

@@ -1218,3 +1218,85 @@ def test_evaluator_descriptions_eager_validation_unicode_dashes_and_non_letter_g
             res = evaluate_ast(course("CMPT 200", req), {"CMPT 200": sym})
             assert res["satisfied"] is False
             assert res["in_progress"] == []
+
+
+def test_unparenthesized_mixed_and_comma_exclusions_invariant():
+    for raw, probe_taken in [
+        (
+            "3 credits of ENGL not including ENGL 108 or creative writing courses",
+            {"ENGL 205": "A"},
+        ),
+        (
+            "3 credits of ENGL not including ENGL 108, ENGL 111, or creative writing courses",
+            {"ENGL 205": "A"},
+        ),
+        (
+            "a 300-level CMPT course not including CMPT 310 or topics courses",
+            {"CMPT 305": "A"},
+        ),
+        (
+            "a 300-level CMPT course not including creative writing or CMPT 310",
+            {"CMPT 310": "A"},
+        ),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, probe_taken)["satisfied"] is False
+
+    for raw in [
+        "3 credits of ENGL not including ENGL 108, ENGL 111",
+        "3 credits of ENGL not including ENGL 108, 111",
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast == credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"])
+        assert evaluate_ast(ast, {"ENGL 111": "A"})["satisfied"] is False
+        assert evaluate_ast(ast, {"ENGL 205": "A"})["satisfied"] is True
+
+    ast_excl_and = parse_prereq_to_ast(
+        "3 credits of ENGL not including ENGL 108, ENGL 111, and CMPT 101."
+    )
+    assert ast_excl_and == logic(
+        "AND",
+        credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"]),
+        course("CMPT 101"),
+    )
+
+
+def test_at_least_n_bounds_and_word_counts_and_quantifier_rule_grouping():
+    for raw, probe_taken in [
+        (
+            "Three of CMPT 101, CMPT 103, and CMPT 200.",
+            {"CMPT 101": "A", "CMPT 103": "A", "CMPT 200": "A"},
+        ),
+        (
+            "Two of CMPT 101, CMPT 103, and CMPT 200.",
+            {"CMPT 101": "A", "CMPT 103": "A"},
+        ),
+        ("Three of CMPT 101 or CMPT 103.", {"CMPT 103": "A"}),
+        ("at least 3 of (CMPT 101 or CMPT 103)", {"CMPT 101": "A", "CMPT 103": "A"}),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert evaluate_ast(ast, probe_taken)["satisfied"] is False
+
+    assert parse_prereq_to_ast("at least two of (CMPT 101 or CMPT 103 or CMPT 200)") == at_least_n(
+        2, course("CMPT 101"), course("CMPT 103"), course("CMPT 200")
+    )
+
+    assert parse_prereq_to_ast(
+        "One of a 200-level CMPT course or a 200-level MATH course, and STAT 151"
+    ) == logic(
+        "AND",
+        logic("OR", level_check(["CMPT"], 200, 299), level_check(["MATH"], 200, 299)),
+        course("STAT 151"),
+    )
+    assert parse_prereq_to_ast(
+        "Either 6 credits of ANTH or 6 credits of SOCI, and STAT 151"
+    ) == logic(
+        "AND",
+        logic("OR", credit_check(6.0, ["ANTH"]), credit_check(6.0, ["SOCI"])),
+        course("STAT 151"),
+    )
+    assert parse_prereq_to_ast(
+        "CMPT 103 with a minimum grade of B or above and CMPT 200"
+    ) == logic("AND", course("CMPT 103", "B"), course("CMPT 200", "D"))
