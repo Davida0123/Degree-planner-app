@@ -2674,3 +2674,110 @@ def test_exclusion_prose_and_paren_target_depts_and_slash_or_boundaries():
         credit_check(3.0, ["ENGL"], exclude=["ENGL 108"]),
         logic("AND", course("CMPT 101"), course("STAT 151")),
     )
+
+
+def test_recursive_leading_grade_exclusions_cr_downgrade_and_duplicate_at_least_n():
+    # Must-Fix #3a: exclusions behind leading-grade / dangling-connector synthetic quantifier groups
+    ast_3a_1 = parse_prereq_to_ast(
+        "a 300-level CMPT course or a minimum grade of C- in one of a 300-level MATH course "
+        "or a 300-level STAT course, not including CMPT 310"
+    )
+    assert evaluate_ast(ast_3a_1, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_3a_1, {"CMPT 305": "A"})["satisfied"] is True
+    assert evaluate_ast(ast_3a_1, {"MATH 301": "C-"})["satisfied"] is True
+
+    ast_3a_2 = parse_prereq_to_ast(
+        "a 300-level CMPT course or a minimum grade of C- in one of a 300-level MATH course "
+        "or a 300-level STAT course, not including topics courses"
+    )
+    assert ast_3a_2["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_3a_2, {"CMPT 399": "A"})["satisfied"] is False
+
+    ast_3a_3 = parse_prereq_to_ast(
+        "Minimum grade of C- in a 300-level CMPT course or in one of a 300-level MATH course "
+        "or a 300-level STAT course, not including CMPT 310"
+    )
+    assert evaluate_ast(ast_3a_3, {"CMPT 310": "A"})["satisfied"] is False
+
+    ast_3a_4 = parse_prereq_to_ast(
+        "a 300-level CMPT course; a minimum grade of C- in one of a 300-level MATH course "
+        "or a 300-level STAT course, not including CMPT 310"
+    )
+    assert evaluate_ast(ast_3a_4, {"CMPT 310": "A", "MATH 301": "C-"})["satisfied"] is False
+    assert evaluate_ast(ast_3a_4, {"CMPT 305": "A", "MATH 301": "C-"})["satisfied"] is True
+
+    # Must-Fix #3b: parenthesized first child in recursive or_subs/and_subs keeps leading grade
+    ast_3b_1 = parse_prereq_to_ast(
+        "a 300-level CMPT course or a minimum grade of B in (CMPT 101 or CMPT 103) "
+        "and a 300-level MATH course, not including CMPT 310, and STAT 151"
+    )
+    assert evaluate_ast(
+        ast_3b_1, {"CMPT 101": "B", "MATH 301": "D", "STAT 151": "D"}
+    )["satisfied"] is False
+    assert evaluate_ast(
+        ast_3b_1, {"CMPT 101": "B", "MATH 301": "B", "STAT 151": "B"}
+    )["satisfied"] is True
+    assert evaluate_ast(ast_3b_1, {"CMPT 310": "A"})["satisfied"] is False
+
+    ast_3b_2 = parse_prereq_to_ast(
+        "a 300-level CMPT course; a minimum grade of B in (CMPT 101 and CMPT 103) "
+        "or a 300-level MATH course, not including CMPT 310, or STAT 151"
+    )
+    assert evaluate_ast(ast_3b_2, {"CMPT 305": "A", "STAT 151": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_3b_2, {"CMPT 305": "A", "STAT 151": "B"})["satisfied"] is True
+    assert evaluate_ast(ast_3b_2, {"CMPT 310": "A", "STAT 151": "B"})["satisfied"] is False
+
+    ast_3b_3 = parse_prereq_to_ast(
+        "a 300-level MATH course or a minimum grade of B in (a 300-level CMPT course), "
+        "not including CMPT 310, and STAT 151"
+    )
+    assert evaluate_ast(ast_3b_3, {"CMPT 305": "B", "STAT 151": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_3b_3, {"CMPT 305": "B", "STAT 151": "B"})["satisfied"] is True
+
+    # Must-Fix #4: active non-D letter grades never downgrade to CR across OR/AND/;/AT_LEAST_N
+    for raw, fail_taken, pass_taken in [
+        ("Minimum grade of B in CMPT 101 or CR in BCSC 397 or BCSC 313", {"BCSC 313": "D"}, {"BCSC 313": "B"}),
+        ("Minimum of C- in BCSC 313 or CR in BCSC 397 or BCSC 205.", {"BCSC 205": "D"}, {"BCSC 205": "C-"}),
+        (
+            "Minimum of C- in BCSC 313 and CR in BCSC 397 and BCSC 205.",
+            {"BCSC 313": "C-", "BCSC 397": "CR", "BCSC 205": "D"},
+            {"BCSC 313": "C-", "BCSC 397": "CR", "BCSC 205": "C-"},
+        ),
+        (
+            "Minimum grade of B in CMPT 101; credit in DESN 290; and CMPT 200",
+            {"CMPT 101": "B", "DESN 290": "CR", "CMPT 200": "D"},
+            {"CMPT 101": "B", "DESN 290": "CR", "CMPT 200": "B"},
+        ),
+        (
+            "at least 2 of (minimum grade of B in CMPT 101 or CR in CMPT 103 or CMPT 200)",
+            {"CMPT 103": "CR", "CMPT 200": "D"},
+            {"CMPT 103": "CR", "CMPT 200": "B"},
+        ),
+        (
+            "Two of B in CMPT 101, CR in CMPT 103, or CMPT 200",
+            {"CMPT 103": "CR", "CMPT 200": "D"},
+            {"CMPT 103": "CR", "CMPT 200": "B"},
+        ),
+    ]:
+        ast = parse_prereq_to_ast(raw)
+        assert evaluate_ast(ast, fail_taken)["satisfied"] is False
+        assert evaluate_ast(ast, pass_taken)["satisfied"] is True
+
+    ast_inner_cr = parse_prereq_to_ast(
+        "CMPT 100 and minimum grade of B in CMPT 101 and CR in BCSC 397; CMPT 200"
+    )
+    assert evaluate_ast(
+        ast_inner_cr, {"CMPT 100": "D", "CMPT 101": "B", "BCSC 397": "CR", "CMPT 200": "D"}
+    )["satisfied"] is False
+    assert evaluate_ast(
+        ast_inner_cr, {"CMPT 100": "D", "CMPT 101": "B", "BCSC 397": "CR", "CMPT 200": "B"}
+    )["satisfied"] is True
+
+    # Should-Fix #2: duplicate COURSE_CHECK items in AT_LEAST_N fail closed and cannot double-count
+    ast_dup = parse_prereq_to_ast("Two of CMPT 101, CMPT 101, or CMPT 103")
+    assert ast_dup["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_dup, {"CMPT 101": "A"})["satisfied"] is False
+
+    hand_dup = at_least_n(2, course("CMPT 101"), course("CMPT 101"), course("CMPT 103"))
+    assert evaluate_ast(hand_dup, {"CMPT 101": "A"})["satisfied"] is False
+    assert evaluate_ast(hand_dup, {"CMPT 101": "A", "CMPT 103": "A"})["satisfied"] is True

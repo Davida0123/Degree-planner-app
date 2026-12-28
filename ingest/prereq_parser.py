@@ -1732,10 +1732,16 @@ def _parse_at_least_n(
         parts,
         current_grade,
         ambiguous_state,
-        allow_cr_downgrade=(current_grade == "D"),
     )
     if children is None:
         return None
+    seen_course_codes: set[str] = set()
+    for child in children:
+        if child.get("node_type") == "COURSE_CHECK":
+            cc = re.sub(r"\s+", " ", str(child.get("course_code", "")).strip()).upper()
+            if cc in seen_course_codes:
+                return None
+            seen_course_codes.add(cc)
     return {
         "node_type": "AT_LEAST_N",
         "count": count,
@@ -2106,7 +2112,9 @@ def _propagated_branch_grade(part: str) -> str | None:
             )
             sub_g = _propagated_branch_grade(seg_clean)
             if sub_g is not None:
-                last_g = sub_g
+                last_g = (
+                    sub_g if last_g is None else _next_running_grade(last_g, sub_g)
+                )
         return last_g
 
     or_subs = split_at_top_level(stripped, TOP_LEVEL_OR_RE)
@@ -2114,7 +2122,9 @@ def _propagated_branch_grade(part: str) -> str | None:
         for sub in or_subs:
             sub_g = _propagated_branch_grade(sub)
             if sub_g is not None:
-                last_g = sub_g
+                last_g = (
+                    sub_g if last_g is None else _next_running_grade(last_g, sub_g)
+                )
         return last_g
 
     and_subs = split_at_top_level(stripped, r"\band\b")
@@ -2122,21 +2132,18 @@ def _propagated_branch_grade(part: str) -> str | None:
         for sub in and_subs:
             sub_g = _propagated_branch_grade(sub)
             if sub_g is not None:
-                last_g = sub_g
+                last_g = (
+                    sub_g if last_g is None else _next_running_grade(last_g, sub_g)
+                )
         return last_g
 
     return last_g
 
 
-def _next_running_grade(
-    running_grade: str,
-    new_grade: str | None,
-    *,
-    allow_cr_downgrade: bool,
-) -> str:
+def _next_running_grade(running_grade: str, new_grade: str | None) -> str:
     if new_grade is None:
         return running_grade
-    if not allow_cr_downgrade and new_grade == "CR" and running_grade not in {"D", "CR"}:
+    if new_grade == "CR" and running_grade not in {"D", "CR"}:
         return running_grade
     return new_grade
 
@@ -2148,7 +2155,6 @@ def _parse_branch_list(
     current_grade: str,
     ambiguous_state: dict | None,
     *,
-    allow_cr_downgrade: bool = True,
     outer_prefix_nodes: list[dict] | None = None,
 ) -> list[dict] | None:
     prefix = list(outer_prefix_nodes) if outer_prefix_nodes else []
@@ -2160,9 +2166,7 @@ def _parse_branch_list(
                 _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
             )
             running_grade = _next_running_grade(
-                running_grade,
-                _propagated_branch_grade(part),
-                allow_cr_downgrade=allow_cr_downgrade,
+                running_grade, _propagated_branch_grade(part)
             )
             continue
 
@@ -2185,9 +2189,7 @@ def _parse_branch_list(
                     _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
                 )
                 running_grade = _next_running_grade(
-                    running_grade,
-                    _propagated_branch_grade(part_body),
-                    allow_cr_downgrade=allow_cr_downgrade,
+                    running_grade, _propagated_branch_grade(part_body)
                 )
                 continue
 
@@ -2215,9 +2217,7 @@ def _parse_branch_list(
                     _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
                 )
             running_grade = _next_running_grade(
-                running_grade,
-                _propagated_branch_grade(part_body),
-                allow_cr_downgrade=allow_cr_downgrade,
+                running_grade, _propagated_branch_grade(part_body)
             )
             continue
 
@@ -2244,8 +2244,23 @@ def _parse_branch_list(
                     sub_op: str | None = None
                     sub_parts: list[str] = []
                     sub_grade = running_grade
+                    recurse_expr = cand
                     semi_subs = split_at_top_level(cand, r";")
-                    if len(semi_subs) > 1:
+                    if len(semi_subs) <= 1:
+                        scope_g, stripped_cand = _strip_leading_grade_scope(cand)
+                        sub_grade = scope_g or running_grade
+                        cleaned_cand = _clean_dangling_connectors(stripped_cand)
+                        if (
+                            cleaned_cand.startswith(_SYN_PAREN_MARK + "(")
+                            and _unwrap_expr(cleaned_cand) != cleaned_cand
+                        ):
+                            cleaned_cand = _unwrap_expr(cleaned_cand)
+                        if not _has_unparsed_leading_grade_clause(cleaned_cand):
+                            recurse_expr = cleaned_cand
+                            semi_subs = split_at_top_level(cleaned_cand, r";")
+                        else:
+                            recurse_expr = ""
+                    if recurse_expr and len(semi_subs) > 1:
                         later_subs = semi_subs[1:]
                         has_semi_or = any(
                             re.match(r"^\s*or\b", p, re.IGNORECASE) for p in later_subs
@@ -2266,7 +2281,7 @@ def _parse_branch_list(
                             for p in later_subs[first_or_idx + 1 :]
                         )
                         if has_semi_or and (has_semi_and or has_trailing_bare):
-                            or_branches = split_at_top_level(cand, r";\s*or\b")
+                            or_branches = split_at_top_level(recurse_expr, r";\s*or\b")
                             if len(or_branches) > 1:
                                 if ambiguous_state is not None and any(
                                     len(split_at_top_level(b, r";")) > 1
@@ -2277,14 +2292,14 @@ def _parse_branch_list(
                                 scope_g, stripped_0 = _strip_leading_grade_scope(
                                     or_branches[0]
                                 )
-                                sub_grade = scope_g or running_grade
+                                sub_grade = scope_g or sub_grade
                                 sub_parts = [stripped_0] + or_branches[1:]
                         elif has_semi_or and not has_semi_and:
                             sub_op = "OR"
                             scope_g, stripped_0 = _strip_leading_grade_scope(
                                 semi_subs[0]
                             )
-                            sub_grade = scope_g or running_grade
+                            sub_grade = scope_g or sub_grade
                             sub_parts = [stripped_0] + [
                                 re.sub(r"^\s*or\b\s*", "", p, flags=re.IGNORECASE)
                                 for p in later_subs
@@ -2294,13 +2309,13 @@ def _parse_branch_list(
                             scope_g, stripped_0 = _strip_leading_grade_scope(
                                 semi_subs[0]
                             )
-                            sub_grade = scope_g or running_grade
+                            sub_grade = scope_g or sub_grade
                             sub_parts = [stripped_0] + [
                                 re.sub(r"^\s*and\b\s*", "", p, flags=re.IGNORECASE)
                                 for p in later_subs
                             ]
-                    else:
-                        or_subs = split_at_top_level(cand, TOP_LEVEL_OR_RE)
+                    elif recurse_expr:
+                        or_subs = split_at_top_level(recurse_expr, TOP_LEVEL_OR_RE)
                         if len(or_subs) > 1:
                             if ambiguous_state is not None and any(
                                 _has_parseable_rule(p)
@@ -2311,7 +2326,7 @@ def _parse_branch_list(
                             sub_op = "OR"
                             sub_parts = or_subs
                         else:
-                            and_subs = split_at_top_level(cand, r"\band\b")
+                            and_subs = split_at_top_level(recurse_expr, r"\band\b")
                             if len(and_subs) > 1:
                                 sub_op = "AND"
                                 sub_parts = and_subs
@@ -2325,21 +2340,18 @@ def _parse_branch_list(
                             )
                         if should_decompose:
                             sub_children = _parse_branch_list(
-                                cand,
+                                recurse_expr,
                                 sub_op,
                                 sub_parts,
                                 sub_grade,
                                 ambiguous_state,
-                                allow_cr_downgrade=allow_cr_downgrade,
                                 outer_prefix_nodes=all_earlier,
                             )
                             if sub_children is None:
                                 return None
                             parsed_nodes.append(_make_logic_node(sub_op, sub_children))
                             running_grade = _next_running_grade(
-                                running_grade,
-                                _propagated_branch_grade(cand),
-                                allow_cr_downgrade=allow_cr_downgrade,
+                                running_grade, _propagated_branch_grade(part)
                             )
                             continue
 
@@ -2347,9 +2359,7 @@ def _parse_branch_list(
             _parse_expr(part, running_grade, ambiguous_state=ambiguous_state)
         )
         running_grade = _next_running_grade(
-            running_grade,
-            _propagated_branch_grade(part),
-            allow_cr_downgrade=allow_cr_downgrade,
+            running_grade, _propagated_branch_grade(part)
         )
 
     return parsed_nodes
@@ -3060,9 +3070,30 @@ def _evaluate_node(
             )
             for child in children
         ]
-        completed_ok = [r for r in results if r["satisfied"] and not r.get("in_progress")]
-        ip_ok = [r for r in results if r["satisfied"] and r.get("in_progress")]
-        failed = [r for r in results if not r["satisfied"]]
+        seen_courses: set[str] = set()
+        completed_ok: list[dict] = []
+        ip_ok: list[dict] = []
+        failed = [res for res in results if not res["satisfied"]]
+        for child, res in zip(children, results):
+            if res["satisfied"] and not res.get("in_progress"):
+                if child.get("node_type") == "COURSE_CHECK":
+                    cc = re.sub(
+                        r"\s+", " ", str(child.get("course_code", "")).strip()
+                    ).upper()
+                    if cc in seen_courses:
+                        continue
+                    seen_courses.add(cc)
+                completed_ok.append(res)
+        for child, res in zip(children, results):
+            if res["satisfied"] and res.get("in_progress"):
+                if child.get("node_type") == "COURSE_CHECK":
+                    cc = re.sub(
+                        r"\s+", " ", str(child.get("course_code", "")).strip()
+                    ).upper()
+                    if cc in seen_courses:
+                        continue
+                    seen_courses.add(cc)
+                ip_ok.append(res)
 
         if len(completed_ok) >= count:
             return {
