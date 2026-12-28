@@ -721,6 +721,18 @@ def _protect_dept_lists(text: str) -> str:
     return dept_list_re.sub(_join_depts, text)
 
 
+def _is_same_dept_course_start(so_far: str, after: str) -> bool:
+    matches = COURSE_CODE_RE.findall(so_far)
+    if not matches:
+        return False
+    last_dept = matches[-1][0]
+    m = re.match(
+        rf"^({DEPT_TOKEN_PATTERN})\s+\d{{3}}(?![A-Za-z0-9]|\s*-?\s*(?i:level)\b)",
+        after,
+    )
+    return bool(m and m.group(1) == last_dept)
+
+
 def _protect_exclusions(text: str) -> str:
     """Wrap unparenthesized exclusion clauses in parentheses before quantifier/comma processing."""
     out: list[str] = []
@@ -756,11 +768,7 @@ def _protect_exclusions(text: str) -> str:
                     break
                 rel_depth -= 1
                 if rel_depth == 0 and inner_paren_start != -1:
-                    inner_group = text[inner_paren_start + 1:j]
-                    if (
-                        (re.search(r"\bor\b", inner_group, re.IGNORECASE) or "/" in inner_group)
-                        and _is_valid_pre_expand_exclusion_list(text[match.end():j + 1].strip())
-                    ):
+                    if _is_valid_pre_expand_exclusion_list(text[match.end():j + 1].strip()):
                         seen_list_conj = True
                     inner_paren_start = -1
                 j += 1
@@ -779,9 +787,12 @@ def _protect_exclusions(text: str) -> str:
                     and_after_comma = re.match(r"^and\b\s*", after_comma, re.IGNORECASE)
                     if and_after_comma:
                         after_and = after_comma[and_after_comma.end():]
-                        if (
-                            _is_valid_pre_expand_exclusion_list(so_far)
-                            and OMITTED_COURSE_NUM_RE.match(after_and)
+                        if _is_valid_pre_expand_exclusion_list(so_far) and (
+                            OMITTED_COURSE_NUM_RE.match(after_and)
+                            or (
+                                not seen_list_conj
+                                and _is_same_dept_course_start(so_far, after_and)
+                            )
                         ):
                             j += 1
                             continue
@@ -790,9 +801,20 @@ def _protect_exclusions(text: str) -> str:
                     or_after_comma = re.match(r"^or\b\s*", after_comma, re.IGNORECASE)
                     if or_after_comma:
                         after_or = after_comma[or_after_comma.end():]
-                        if (
-                            _is_valid_pre_expand_exclusion_list(so_far)
-                            and STANDALONE_PREREQ_START_RE.match(after_or)
+                        if _is_valid_pre_expand_exclusion_list(so_far) and (
+                            STANDALONE_PREREQ_START_RE.match(after_or)
+                            or (
+                                seen_list_conj
+                                and (
+                                    after_or.startswith("(")
+                                    or AT_LEAST_N_PREFIX_RE.match(after_or)
+                                    or QUANTIFIER_RE.match(after_or)
+                                    or (
+                                        re.match(rf"^{COURSE_CODE_PATTERN}", after_or)
+                                        and not _is_same_dept_course_start(so_far, after_or)
+                                    )
+                                )
+                            )
                         ):
                             span_end = j
                             break
@@ -818,9 +840,12 @@ def _protect_exclusions(text: str) -> str:
                     if and_match:
                         so_far_clean = text[match.end():j].rstrip().rstrip(",").strip()
                         after_and = text[j + and_match.end():].lstrip()
-                        if (
-                            _is_valid_pre_expand_exclusion_list(so_far_clean)
-                            and OMITTED_COURSE_NUM_RE.match(after_and)
+                        if _is_valid_pre_expand_exclusion_list(so_far_clean) and (
+                            OMITTED_COURSE_NUM_RE.match(after_and)
+                            or (
+                                not seen_list_conj
+                                and _is_same_dept_course_start(so_far_clean, after_and)
+                            )
                         ):
                             seen_list_conj = True
                             j += and_match.end()
@@ -1655,55 +1680,120 @@ def _parse_branches_with_trailing_exclusion(
     current_grade: str,
     ambiguous_state: dict | None,
 ) -> dict:
-    last_body, excl_groups, had_comma = _split_trailing_exclusions(parts[-1])
-    if not excl_groups:
-        return _make_logic_node(
-            op,
-            [
-                _parse_expr(p, current_grade, ambiguous_state=ambiguous_state)
-                for p in parts
-            ],
+    parsed_nodes: list[dict] = []
+    for k, part in enumerate(parts):
+        if k == 0:
+            parsed_nodes.append(
+                _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
+            )
+            continue
+
+        part_body, excl_groups, had_comma = _split_trailing_exclusions(part)
+        if not excl_groups:
+            unwrapped_part = _unwrap_expr(part)
+            if unwrapped_part != part.strip() and _is_declined_at_least_n(unwrapped_part):
+                part_body, excl_groups, had_comma = _split_trailing_exclusions(
+                    unwrapped_part
+                )
+        if excl_groups:
+            part_body_node = _parse_expr(
+                part_body, current_grade, ambiguous_state=ambiguous_state
+            )
+            earlier_wildcards = [
+                w for n in parsed_nodes for w in _collect_wildcard_nodes(n)
+            ]
+            curr_wildcards = _collect_wildcard_nodes(part_body_node)
+            excl_codes = _extract_codes_from_exclusion_groups(excl_groups)
+
+            if excl_codes is None:
+                if earlier_wildcards or had_comma or not curr_wildcards:
+                    return make_course_node(expr)
+                parsed_nodes.append(
+                    _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
+                )
+                continue
+
+            prefix_course_codes = set().union(
+                *(_collect_course_check_codes(n) for n in parsed_nodes + [part_body_node])
+            )
+            if any(c in prefix_course_codes for c in excl_codes):
+                return make_course_node(expr)
+
+            if earlier_wildcards:
+                _apply_exclusions_to_wildcards(
+                    earlier_wildcards + curr_wildcards, excl_codes
+                )
+                parsed_nodes.append(part_body_node)
+            elif curr_wildcards:
+                _apply_exclusions_to_wildcards(curr_wildcards, excl_codes)
+                parsed_nodes.append(part_body_node)
+            elif _count_manual_nodes(part_body_node) == 0:
+                return make_course_node(expr)
+            else:
+                parsed_nodes.append(
+                    _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
+                )
+            continue
+
+        if op == "OR":
+            and_subs = split_at_top_level(part, r"\band\b")
+            if len(and_subs) > 1:
+                sub0_body, sub0_groups, sub0_comma = _split_trailing_exclusions(
+                    and_subs[0]
+                )
+                if sub0_groups:
+                    sub0_node = _parse_expr(
+                        sub0_body, current_grade, ambiguous_state=ambiguous_state
+                    )
+                    rest_and_nodes = [
+                        _parse_expr(s, current_grade, ambiguous_state=ambiguous_state)
+                        for s in and_subs[1:]
+                    ]
+                    earlier_wildcards = [
+                        w for n in parsed_nodes for w in _collect_wildcard_nodes(n)
+                    ]
+                    sub0_wildcards = _collect_wildcard_nodes(sub0_node)
+                    excl_codes = _extract_codes_from_exclusion_groups(sub0_groups)
+
+                    if excl_codes is None:
+                        if earlier_wildcards or sub0_comma or not sub0_wildcards:
+                            return make_course_node(expr)
+                        parsed_nodes.append(
+                            _parse_expr(
+                                part, current_grade, ambiguous_state=ambiguous_state
+                            )
+                        )
+                        continue
+
+                    prefix_course_codes = set().union(
+                        *(
+                            _collect_course_check_codes(n)
+                            for n in parsed_nodes + [sub0_node]
+                        )
+                    )
+                    if any(c in prefix_course_codes for c in excl_codes):
+                        return make_course_node(expr)
+
+                    if earlier_wildcards:
+                        _apply_exclusions_to_wildcards(
+                            earlier_wildcards + sub0_wildcards, excl_codes
+                        )
+                        parsed_nodes.append(
+                            _make_logic_node("AND", [sub0_node] + rest_and_nodes)
+                        )
+                    else:
+                        parsed_nodes.append(
+                            _parse_expr(
+                                part, current_grade, ambiguous_state=ambiguous_state
+                            )
+                        )
+                    continue
+
+        parsed_nodes.append(
+            _parse_expr(part, current_grade, ambiguous_state=ambiguous_state)
         )
 
-    earlier_nodes = [
-        _parse_expr(p, current_grade, ambiguous_state=ambiguous_state)
-        for p in parts[:-1]
-    ]
-    last_body_node = _parse_expr(
-        last_body, current_grade, ambiguous_state=ambiguous_state
-    )
-    earlier_wildcards = [w for n in earlier_nodes for w in _collect_wildcard_nodes(n)]
-    last_wildcards = _collect_wildcard_nodes(last_body_node)
-    excl_codes = _extract_codes_from_exclusion_groups(excl_groups)
-
-    if excl_codes is None:
-        if earlier_wildcards or had_comma or not last_wildcards:
-            return make_course_node(expr)
-        return _make_logic_node(
-            op,
-            earlier_nodes
-            + [_parse_expr(parts[-1], current_grade, ambiguous_state=ambiguous_state)],
-        )
-
-    all_course_codes = set().union(
-        *(_collect_course_check_codes(n) for n in earlier_nodes + [last_body_node])
-    )
-    if any(c in all_course_codes for c in excl_codes):
-        return make_course_node(expr)
-
-    if earlier_wildcards:
-        _apply_exclusions_to_wildcards(earlier_wildcards + last_wildcards, excl_codes)
-        return _make_logic_node(op, earlier_nodes + [last_body_node])
-    if last_wildcards:
-        _apply_exclusions_to_wildcards(last_wildcards, excl_codes)
-        return _make_logic_node(op, earlier_nodes + [last_body_node])
-    if last_body_node.get("node_type") == "COURSE_CHECK":
-        return make_course_node(expr)
-    return _make_logic_node(
-        op,
-        earlier_nodes
-        + [_parse_expr(parts[-1], current_grade, ambiguous_state=ambiguous_state)],
-    )
+    return _make_logic_node(op, parsed_nodes)
 
 
 def _parse_expr(

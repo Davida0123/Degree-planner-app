@@ -1905,3 +1905,114 @@ def test_at_least_n_semicolon_or_post_or_comma_and_comma_and_leaks():
         warnings_out=semi_aln_warnings,
     )
     assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in semi_aln_warnings)
+
+
+def test_non_final_multi_branch_exclusions_and_paren_same_dept_comma_or_exclusions():
+    ast_non_final_1 = parse_prereq_to_ast(
+        "One of a 300-level CMPT course or a 300-level MATH course, not including CMPT 310, or a 200-level STAT course"
+    )
+    assert evaluate_ast(ast_non_final_1, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_non_final_1, {"CMPT 305": "A"})["satisfied"] is True
+    assert evaluate_ast(ast_non_final_1, {"STAT 201": "A"})["satisfied"] is True
+
+    ast_non_final_2 = parse_prereq_to_ast(
+        "a 300-level CMPT course or a 300-level MATH course, not including CMPT 310 or a 200-level STAT course"
+    )
+    assert evaluate_ast(ast_non_final_2, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_non_final_2, {"STAT 201": "A"})["satisfied"] is True
+
+    ast_grade_bypass = parse_prereq_to_ast(
+        "Minimum grade of C- in a 300-level CMPT course or a 300-level MATH course, "
+        "not including CMPT 310 or a minimum grade of B in CMPT 310"
+    )
+    assert evaluate_ast(ast_grade_bypass, {"CMPT 310": "C-"})["satisfied"] is False
+    assert evaluate_ast(ast_grade_bypass, {"CMPT 310": "B"})["satisfied"] is True
+    assert evaluate_ast(ast_grade_bypass, {"CMPT 305": "C-"})["satisfied"] is True
+
+    ast_semi_mid = parse_prereq_to_ast(
+        "a 300-level CMPT course; or a 300-level MATH course, not including CMPT 310; or STAT 151"
+    )
+    assert evaluate_ast(ast_semi_mid, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_semi_mid, {"STAT 151": "A"})["satisfied"] is True
+
+    ast_case_b = parse_prereq_to_ast(
+        "a 300-level CMPT course or a 300-level MATH course, not including CMPT 310, and STAT 151."
+    )
+    assert evaluate_ast(ast_case_b, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_case_b, {"CMPT 305": "A"})["satisfied"] is True
+
+    ast_case_b_manual = parse_prereq_to_ast(
+        "a 300-level CMPT course or a 300-level MATH course, not including topics courses, and STAT 151."
+    )
+    assert ast_case_b_manual["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_case_b_manual, {"CMPT 399": "A"})["satisfied"] is False
+
+    # Should-Fix #5: non-wildcard AT_LEAST_N trailing exclusion fails closed
+    ast_aln_excl = parse_prereq_to_ast(
+        "One of CMPT 200 or at least 2 of (CMPT 201 or CMPT 204 or CMPT 205), not including CMPT 310"
+    )
+    assert ast_aln_excl["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast_aln_excl, {"CMPT 200": "A"})["satisfied"] is False
+
+    # Must-Fix #3: pre-parenthesized exclusions without or/slash stop before ", COURSE"
+    for raw_paren, expected_excl in [
+        ("3 credits of ENGL not including (ENGL 108 and ENGL 111), STAT 151", ["ENGL 108", "ENGL 111"]),
+        ("3 credits of ENGL not including (ENGL 108, ENGL 111), STAT 151", ["ENGL 108", "ENGL 111"]),
+        ("3 credits of ENGL not including (ENGL 108), STAT 151", ["ENGL 108"]),
+    ]:
+        ast = parse_prereq_to_ast(raw_paren)
+        assert ast == logic(
+            "AND",
+            credit_check(3.0, ["ENGL"], exclude=expected_excl),
+            course("STAT 151"),
+        )
+        assert evaluate_ast(ast, {"ENGL 102": "A"})["satisfied"] is False
+        assert evaluate_ast(ast, {"ENGL 102": "A", "STAT 151": "A"})["satisfied"] is True
+
+    # Should-Fix #2: same-dept "and DEPT NUM" stays inside exclusion
+    ast_same_3 = parse_prereq_to_ast(
+        "3 credits of ENGL not including ENGL 108, ENGL 111, and ENGL 211"
+    )
+    assert ast_same_3 == credit_check(
+        3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111", "ENGL 211"]
+    )
+    assert evaluate_ast(ast_same_3, {"ENGL 211": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_same_3, {"ENGL 102": "A"})["satisfied"] is True
+
+    ast_same_2 = parse_prereq_to_ast("3 credits of ENGL not including ENGL 108 and ENGL 111")
+    assert ast_same_2 == credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"])
+    assert evaluate_ast(ast_same_2, {"ENGL 111": "A"})["satisfied"] is False
+
+    assert parse_prereq_to_ast(
+        "3 credits of ENGL not including ENGL 108, ENGL 111, and ENGL 211, and STAT 151"
+    ) == logic(
+        "AND",
+        credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111", "ENGL 211"]),
+        course("STAT 151"),
+    )
+    assert parse_prereq_to_ast(
+        "3 credits of ENGL not including ENGL 108 and ENGL 111 and ENGL 102"
+    ) == logic(
+        "AND",
+        credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"]),
+        course("ENGL 102"),
+    )
+
+    # Should-Fix #3: slash exclusion followed by ", or COURSE"
+    ast_slash_or_stat = parse_prereq_to_ast(
+        "3 credits of ENGL not including ENGL 108 / 111, or STAT 151"
+    )
+    assert ast_slash_or_stat == logic(
+        "OR",
+        credit_check(3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111"]),
+        course("STAT 151"),
+    )
+    assert evaluate_ast(ast_slash_or_stat, {"STAT 151": "A"})["satisfied"] is True
+
+    ast_slash_or_engl = parse_prereq_to_ast(
+        "3 credits of ENGL not including ENGL 108 / 111, or ENGL 211"
+    )
+    assert ast_slash_or_engl == credit_check(
+        3.0, ["ENGL"], exclude=["ENGL 108", "ENGL 111", "ENGL 211"]
+    )
+    assert evaluate_ast(ast_slash_or_engl, {"ENGL 211": "A"})["satisfied"] is False
