@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MacEwan BSc CS Degree Planner</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-ready="false" data-loading="false">
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-brand">
+        <h1>MacEwan BSc CS Degree Planner</h1>
+        <p class="subtitle">Local deterministic demo · 2,195-course catalog · no auth</p>
+      </div>
+      <div class="topbar-controls">
+        <label class="control-group">
+          <span>Stream</span>
+          <select id="stream-select" aria-label="Degree stream"></select>
+        </label>
+        <label class="control-group">
+          <span>Next-course scope</span>
+          <select id="scope-select" aria-label="Next-course scope">
+            <option value="major">Major</option>
+            <option value="degree">Degree</option>
+            <option value="all">All catalog</option>
+          </select>
+        </label>
+        <div class="control-checks">
+          <label class="check-label">
+            <input type="checkbox" id="allow-ip-prereq">
+            <span>Allow IP as prereqs</span>
+          </label>
+          <label class="check-label">
+            <input type="checkbox" id="include-ip-credits">
+            <span>Count IP toward credits</span>
+          </label>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+      <section class="kpi-strip" aria-label="Degree progress summary">
+        <div class="kpi-card">
+          <div class="kpi-label">Applicable Credits</div>
+          <div class="kpi-value" id="kpi-credits">— / 120</div>
+          <div class="progress-track" aria-hidden="true">
+            <div class="progress-fill" id="kpi-credits-bar"></div>
+          </div>
+          <div class="kpi-sub" id="kpi-credits-sub">Loading…</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Science Credits</div>
+          <div class="kpi-value" id="kpi-science">— / 72</div>
+          <div class="progress-track" aria-hidden="true">
+            <div class="progress-fill progress-fill-blue" id="kpi-science-bar"></div>
+          </div>
+          <div class="kpi-sub" id="kpi-science-sub">—</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Credit Caps</div>
+          <div class="kpi-caps" id="kpi-caps">
+            <div><span>Junior</span><strong>—</strong></div>
+            <div><span>Major</span><strong>—</strong></div>
+            <div><span>Transfer</span><strong>—</strong></div>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">GPA (2.0 min)</div>
+          <div class="kpi-gpa-row">
+            <div><span class="kpi-mini-label">Overall</span><strong id="kpi-gpa-overall">—</strong></div>
+            <div><span class="kpi-mini-label">Major</span><strong id="kpi-gpa-major">—</strong></div>
+          </div>
+          <div class="kpi-sub" id="kpi-gpa-sub">—</div>
+        </div>
+
+        <div class="kpi-card kpi-card-snapshot">
+          <div class="kpi-label">Next-Course Snapshot</div>
+          <div class="kpi-snapshot-grid">
+            <span class="snap-pill snap-eligible"><span id="kpi-elig-count">—</span> Eligible</span>
+            <span class="snap-pill snap-manual"><span id="kpi-manual-count">—</span> Manual Check</span>
+            <span class="snap-pill snap-remaining"><span id="kpi-rem-count">—</span> Reqs Remaining</span>
+          </div>
+          <div class="kpi-sub" id="kpi-program-name">BSc Computer Science</div>
+        </div>
+      </section>
+
+      <div id="warnings-strip" class="warnings-strip" aria-live="polite" hidden></div>
+
+      <div class="workspace-grid">
+        <aside class="left-column">
+          <section class="panel panel-transcript" aria-labelledby="transcript-heading">
+            <div class="panel-header">
+              <div>
+                <h2 id="transcript-heading">Entered Courses</h2>
+                <p class="panel-meta" id="transcript-meta">0 entered · 0 earned</p>
+              </div>
+              <div class="toolbar-buttons">
+                <button type="button" id="btn-reset-demo" class="btn btn-secondary btn-sm">Reset demo</button>
+                <button type="button" id="btn-clear-all" class="btn btn-ghost btn-sm">Clear all</button>
+              </div>
+            </div>
+
+            <form id="add-course-form" class="add-form" novalidate>
+              <label class="sr-only" for="add-course-input">Course code</label>
+              <input
+                type="text"
+                id="add-course-input"
+                list="catalog-courses"
+                placeholder="e.g. CMPT 395"
+                autocomplete="off"
+                required
+              >
+              <label class="sr-only" for="add-grade-select">Grade</label>
+              <select id="add-grade-select" aria-label="Grade"></select>
+              <button type="submit" class="btn btn-primary btn-sm">Add</button>
+            </form>
+            <div id="add-form-error" class="inline-error" role="alert" hidden></div>
+
+            <details class="bulk-details">
+              <summary>Bulk paste courses</summary>
+              <div class="bulk-body">
+                <label class="sr-only" for="bulk-input">Paste courses and grades</label>
+                <textarea
+                  id="bulk-input"
+                  rows="3"
+                  placeholder="CMPT 395 A-, ENGL 103 B&#10;MATH 125: B+"
+                ></textarea>
+                <div class="bulk-actions">
+                  <span class="bulk-hint">Comma or newline separated. Updates existing codes.</span>
+                  <button type="button" id="btn-bulk-apply" class="btn btn-secondary btn-sm">Apply paste</button>
+                </div>
+                <div id="bulk-error" class="inline-error" role="alert" hidden></div>
+              </div>
+            </details>
+
+            <ul id="transcript-list" class="transcript-list" aria-label="Entered course list"></ul>
+          </section>
+
+          <section class="panel panel-checker" aria-labelledby="checker-heading">
+            <div class="panel-header">
+              <h2 id="checker-heading">Check a Specific Course</h2>
+            </div>
+            <form id="check-course-form" class="check-form" novalidate>
+              <label class="sr-only" for="check-course-input">Course to check</label>
+              <input
+                type="text"
+                id="check-course-input"
+                list="catalog-courses"
+                placeholder="e.g. CMPT 496"
+                autocomplete="off"
+                required
+              >
+              <button type="submit" class="btn btn-primary btn-sm">Check</button>
+            </form>
+            <div id="checker-error" class="inline-error" role="alert" hidden></div>
+            <div id="checker-result" class="checker-result" aria-live="polite" hidden></div>
+          </section>
+        </aside>
+
+        <div class="right-column">
+          <div class="filter-bar">
+            <label class="sr-only" for="filter-input">Filter next courses</label>
+            <input
+              type="search"
+              id="filter-input"
+              placeholder="Filter eligible, manual-check, or ineligible by code, requirement, or prereq text…"
+              autocomplete="off"
+            >
+            <button type="button" id="btn-clear-filter" class="btn btn-ghost btn-sm" hidden>Clear</button>
+          </div>
+
+          <div class="decision-grid">
+            <section class="panel panel-eligible" aria-labelledby="eligible-heading">
+              <div class="panel-header panel-header-eligible">
+                <h2 id="eligible-heading">
+                  <span class="status-icon" aria-hidden="true">✓</span>
+                  Eligible Next
+                </h2>
+                <span class="count-badge count-eligible" id="eligible-count">0</span>
+              </div>
+              <div id="eligible-list" class="course-card-list"></div>
+            </section>
+
+            <section class="panel panel-manual" aria-labelledby="manual-heading">
+              <div class="panel-header panel-header-manual">
+                <h2 id="manual-heading">
+                  <span class="status-icon" aria-hidden="true">⚠</span>
+                  Manual-Check Required
+                </h2>
+                <span class="count-badge count-manual" id="manual-count">0</span>
+              </div>
+              <div class="manual-callout" role="note">
+                <strong>Manual verification required</strong> — these courses have non-automatable prerequisites (e.g., department consent, high school requirements, or ambiguous wording) and are <strong>never listed as eligible</strong>.
+              </div>
+              <div id="manual-list" class="course-card-list"></div>
+            </section>
+          </div>
+
+          <section class="panel panel-remaining" aria-labelledby="remaining-heading">
+            <div class="panel-header">
+              <h2 id="remaining-heading">Remaining Requirements (<span id="remaining-count">0</span>)</h2>
+            </div>
+            <div id="remaining-list" class="requirements-grid"></div>
+          </section>
+
+          <details class="collapsible-panel panel">
+            <summary id="satisfied-summary">Satisfied Requirements (0)</summary>
+            <div id="satisfied-list" class="requirements-grid collapsible-body"></div>
+          </details>
+
+          <details class="collapsible-panel panel">
+            <summary id="ineligible-summary">Ineligible Next Courses (0)</summary>
+            <div id="ineligible-list" class="course-card-list collapsible-body"></div>
+          </details>
+        </div>
+      </div>
+    </main>
+
+    <datalist id="catalog-courses"></datalist>
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
