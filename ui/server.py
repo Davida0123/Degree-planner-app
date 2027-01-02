@@ -22,6 +22,20 @@ STATIC_ROUTES: dict[str, tuple[str, str]] = {
 }
 
 
+DISCONNECT_ERRORS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+
+def browser_url_for_bind(host: str, port: int) -> str:
+    """Return a browser-navigable URL for a server bound to host:port."""
+    if host in {"0.0.0.0", ""}:
+        return f"http://127.0.0.1:{port}/"
+    if host == "::":
+        return f"http://[::1]:{port}/"
+    if ":" in host and not host.startswith("["):
+        return f"http://[{host}]:{port}/"
+    return f"http://{host}:{port}/"
+
+
 class PayloadTooLargeError(Exception):
     """Raised when an HTTP request body exceeds MAX_BODY_BYTES."""
 
@@ -61,14 +75,17 @@ class PlannerRequestHandler(BaseHTTPRequestHandler):
         *,
         no_store: bool = False,
     ) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        if no_store:
-            self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if no_store:
+                self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        except DISCONNECT_ERRORS:
+            return
 
     def _send_json(self, status: int, payload: Any) -> None:
         encoded = json.dumps(payload).encode("utf-8")
@@ -106,67 +123,75 @@ class PlannerRequestHandler(BaseHTTPRequestHandler):
             raise ValueError(f"Invalid JSON payload: {exc.msg}.") from exc
 
     def do_GET(self) -> None:  # noqa: N802
-        path = urlsplit(self.path).path
+        try:
+            path = urlsplit(self.path).path
 
-        if path in STATIC_ROUTES:
-            filename, content_type = STATIC_ROUTES[path]
-            target = (STATIC_DIR / filename).resolve()
-            if target.parent != STATIC_DIR.resolve() or not target.is_file():
+            if path in STATIC_ROUTES:
+                filename, content_type = STATIC_ROUTES[path]
+                target = (STATIC_DIR / filename).resolve()
+                if target.parent != STATIC_DIR.resolve() or not target.is_file():
+                    self._send_json(404, {"error": "Not found"})
+                    return
+                self._send_bytes(200, content_type, target.read_bytes())
+                return
+
+            if path == "/api/health":
+                self._send_json(
+                    200,
+                    {
+                        "status": "ok",
+                        "catalog_courses": len(self.server.service.catalog.known_courses),
+                    },
+                )
+                return
+
+            if path == "/api/meta":
+                self._send_json(200, self.server.service.get_meta())
+                return
+
+            if path.startswith("/api/"):
                 self._send_json(404, {"error": "Not found"})
                 return
-            self._send_bytes(200, content_type, target.read_bytes())
-            return
 
-        if path == "/api/health":
-            self._send_json(
-                200,
-                {
-                    "status": "ok",
-                    "catalog_courses": len(self.server.service.catalog.known_courses),
-                },
+            self._send_bytes(
+                404,
+                "text/plain; charset=utf-8",
+                b"Not found",
             )
+        except DISCONNECT_ERRORS:
             return
-
-        if path == "/api/meta":
-            self._send_json(200, self.server.service.get_meta())
-            return
-
-        if path.startswith("/api/"):
-            self._send_json(404, {"error": "Not found"})
-            return
-
-        self._send_bytes(
-            404,
-            "text/plain; charset=utf-8",
-            b"Not found",
-        )
 
     def do_POST(self) -> None:  # noqa: N802
-        path = urlsplit(self.path).path
-
-        handlers = {
-            "/api/evaluate": self.server.service.evaluate,
-            "/api/can-take": self.server.service.can_take,
-        }
-        handler = handlers.get(path)
-        if handler is None:
-            self._send_json(404, {"error": "Not found"})
-            return
-
         try:
-            payload = self._read_json_body()
-            result = handler(payload)
-        except PayloadTooLargeError as exc:
-            self._send_json(413, {"error": str(exc)})
-            return
-        except ValueError as exc:
-            self._send_json(400, {"error": str(exc)})
-            return
-        except Exception:
-            self._send_json(500, {"error": "Internal server error"})
-            return
+            path = urlsplit(self.path).path
 
-        self._send_json(200, result)
+            handlers = {
+                "/api/evaluate": self.server.service.evaluate,
+                "/api/can-take": self.server.service.can_take,
+            }
+            handler = handlers.get(path)
+            if handler is None:
+                self._send_json(404, {"error": "Not found"})
+                return
+
+            try:
+                payload = self._read_json_body()
+                result = handler(payload)
+            except PayloadTooLargeError as exc:
+                self._send_json(413, {"error": str(exc)})
+                return
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            except DISCONNECT_ERRORS:
+                return
+            except Exception:
+                self._send_json(500, {"error": "Internal server error"})
+                return
+
+            self._send_json(200, result)
+        except DISCONNECT_ERRORS:
+            return
 
 
 def create_server(
@@ -212,11 +237,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     server = create_server(host=args.host, port=args.port)
     host, port = server.server_address[:2]
-    url = f"http://{host}:{port}/"
-    print(f"MacEwan Degree Planner UI running at {url}")
+    bind_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    bind_url = f"http://{bind_host}:{port}/"
+    open_url = browser_url_for_bind(host, port)
+    print(f"MacEwan Degree Planner UI running at {bind_url}")
+    if open_url != bind_url:
+        print(f"Open locally at {open_url}")
     print("Demo fixture preloaded (no auth, offline golden corpus). Press Ctrl+C to stop.")
     if args.open_browser:
-        webbrowser.open(url)
+        webbrowser.open(open_url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

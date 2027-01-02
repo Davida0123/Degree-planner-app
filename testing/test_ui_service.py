@@ -208,6 +208,33 @@ class TestEvaluate:
         assert result["options"]["include_in_progress_credits"] is True
 
 
+    def test_evaluate_does_not_deepcopy_full_report_next_courses(
+        self, service: PlannerUIService, monkeypatch: pytest.MonkeyPatch
+    ):
+        import copy
+        import ui.service as service_mod
+
+        orig_deepcopy = copy.deepcopy
+        copied_full_reports = 0
+
+        def _spy(obj, *args, **kwargs):
+            nonlocal copied_full_reports
+            if isinstance(obj, dict) and "next_courses" in obj:
+                copied_full_reports += 1
+            return orig_deepcopy(obj, *args, **kwargs)
+
+        monkeypatch.setattr(service_mod.copy, "deepcopy", _spy)
+        first = service.evaluate({"transcript": DEMO_TRANSCRIPT, "next_scope": "major"})
+        assert copied_full_reports == 0
+
+        # Mutating returned payload must not affect future calls
+        first["credits"]["applicable"] = 999.0
+        first["next_courses"]["eligible"][0]["course_code"] = "MUTATED"
+        second = service.evaluate({"transcript": DEMO_TRANSCRIPT, "next_scope": "major"})
+        assert second["credits"]["applicable"] == 42.0
+        assert second["next_courses"]["eligible"][0]["course_code"] != "MUTATED"
+
+
 class TestCanTake:
     def test_can_take_statuses(self, service: PlannerUIService):
         elig = service.can_take(

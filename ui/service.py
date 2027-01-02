@@ -243,7 +243,11 @@ class PlannerUIService:
             "counts": dict(next_raw["counts"]),
         }
 
-        out = copy.deepcopy(report)
+        out = {
+            k: copy.deepcopy(v)
+            for k, v in report.items()
+            if k != "next_courses"
+        }
         out["next_courses"] = serialized_next
         out["normalized_transcript"] = dict(transcript)
         out["transcript_entries"] = _build_transcript_entries(
