@@ -107,8 +107,8 @@ def collect_manual_texts(ast: dict | None) -> list[str]:
 
     def _walk(node: dict) -> None:
         if node.get("node_type") == "MANUAL_APPROVAL":
-            raw_text = str(node.get("raw_text", "")).strip()
-            if raw_text and raw_text not in found:
+            raw_text = str(node.get("raw_text", "")).strip() or "Manual approval required"
+            if raw_text not in found:
                 found.append(raw_text)
             return
         for child in node.get("children", []):

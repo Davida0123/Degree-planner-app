@@ -241,6 +241,38 @@ class TestCreditCaps:
         assert report["credits"]["applicable"] == 108.0
         assert report["credits"]["capped_excess"] == 6.0
 
+    def test_discrete_3_cap_solver_no_fractional_overcount(self):
+        from degree.model import _compute_capped_credits
+
+        # Three 3-credit courses in JM, JT, MT with caps (3, 3, 3):
+        # fractional LP allows 1.5 + 1.5 + 1.5 = 4.5, discrete max MUST be 3.0!
+        courses = [
+            (3.0, True, True, False),
+            (3.0, True, False, True),
+            (3.0, False, True, True),
+        ]
+        assert (
+            _compute_capped_credits(
+                courses,
+                max_junior=3.0,
+                max_major=3.0,
+                max_transfer=3.0,
+            )
+            == 3.0
+        )
+
+        # Caps (48, 60, 60) are never exceeded on discrete 3-credit courses
+        all_jmt = [(3.0, True, True, True)] * 25
+        assert (
+            _compute_capped_credits(
+                all_jmt,
+                max_junior=48.0,
+                max_major=60.0,
+                max_transfer=60.0,
+            )
+            == 48.0
+        )
+
     def test_transfer_credit_cap_60(self):
         cat = load_corpus_catalog()
         spec = get_bsc_cs_degree("general")
@@ -455,6 +487,15 @@ class TestScienceGpaGraduationAndStreams:
         psyc_only = evaluate_degree(spec, {"PSYC 104": "A"}, known_courses=cat.known_courses)
         assert psyc_only["credits"]["science_earned"] == 0.0
         assert _by_id(psyc_only)["breadth_social_science"]["earned_credits"] == 3.0
+
+        # CMPT 104 and MATH 160 excluded from automatic Science credits, still count toward degree total
+        excl_sci = evaluate_degree(
+            spec,
+            {"CMPT 104": "A", "MATH 160": "A"},
+            known_courses=cat.known_courses,
+        )
+        assert excl_sci["credits"]["science_earned"] == 0.0
+        assert excl_sci["credits"]["applicable"] == 6.0
 
     def test_full_120_credit_graduation_fixture_completes(self):
         cat = load_corpus_catalog()

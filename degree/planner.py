@@ -34,6 +34,8 @@ def _mutual_exclusion_blocked(
         secondary = normalize_course_code(raw_secondary)
         if primary in active_taken:
             blocked.add(secondary)
+        if secondary in active_taken:
+            blocked.add(primary)
     return blocked
 
 

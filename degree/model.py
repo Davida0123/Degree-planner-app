@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass, field
 
 from degree.catalog import (
@@ -69,6 +70,7 @@ class DegreeSpec:
     max_major_credits: float = 60.0
     min_science_credits: float = 72.0
     science_departments: frozenset[str] = field(default_factory=frozenset)
+    science_excluded_courses: frozenset[str] = field(default_factory=frozenset)
     max_transfer_credits: float = 60.0
     min_overall_gpa: float = 2.0
     min_major_gpa: float = 2.0
@@ -95,30 +97,21 @@ def rule_matches_course(rule: RequirementRule, course_code: str) -> bool:
     return True
 
 
-def _clamp(value: float, lo: float, hi: float) -> float:
-    return max(lo, min(value, hi))
+def _prefix_sums_desc(values: list[float]) -> list[float]:
+    sums = [0.0]
+    running = 0.0
+    for val in sorted(values, reverse=True):
+        running += val
+        sums.append(running)
+    return sums
 
 
-def _max_given_jm_jt(
-    x_jm: float,
-    x_jt: float,
-    r_j: float,
-    r_m: float,
-    r_t: float,
-    b_mt: float,
-    b_jmt: float,
-) -> float:
-    rem_j = r_j - x_jm - x_jt
-    rem_m = r_m - x_jm
-    rem_t = r_t - x_jt
-    if rem_j < -1e-9 or rem_m < -1e-9 or rem_t < -1e-9:
-        return -1.0
-    rem_j = max(0.0, rem_j)
-    rem_m = max(0.0, rem_m)
-    rem_t = max(0.0, rem_t)
-    x_mt = min(b_mt, rem_m, rem_t)
-    x_jmt = min(b_jmt, rem_j, rem_m - x_mt, rem_t - x_mt)
-    return x_jm + x_jt + x_mt + x_jmt
+def _greedy_take_single_cap(values: list[float], cap: float) -> float:
+    used = 0.0
+    for val in sorted(values, reverse=True):
+        if used + val <= cap + 1e-9:
+            used += val
+    return used
 
 
 def _compute_capped_credits(
@@ -128,77 +121,56 @@ def _compute_capped_credits(
     max_major: float,
     max_transfer: float,
 ) -> float:
-    """Compute exact maximum applicable credits under junior, major, and transfer caps."""
-    buckets: dict[tuple[bool, bool, bool], float] = {
-        (False, False, False): 0.0,
-        (True, False, False): 0.0,
-        (False, True, False): 0.0,
-        (False, False, True): 0.0,
-        (True, True, False): 0.0,
-        (True, False, True): 0.0,
-        (False, True, True): 0.0,
-        (True, True, True): 0.0,
+    """Compute exact discrete maximum applicable credits under junior, major, and transfer caps."""
+    buckets: dict[tuple[bool, bool, bool], list[float]] = {
+        (False, False, False): [],
+        (True, False, False): [],
+        (False, True, False): [],
+        (False, False, True): [],
+        (True, True, False): [],
+        (True, False, True): [],
+        (False, True, True): [],
+        (True, True, True): [],
     }
     for credits, is_j, is_m, is_t in courses:
-        buckets[(is_j, is_m, is_t)] += credits
+        buckets[(is_j, is_m, is_t)].append(credits)
 
-    total = buckets[(False, False, False)]
+    base = sum(buckets[(False, False, False)])
 
-    # Single-cap buckets greedily consume their own caps first (provably optimal).
-    use_j = min(buckets[(True, False, False)], max_junior)
-    use_m = min(buckets[(False, True, False)], max_major)
-    use_t = min(buckets[(False, False, True)], max_transfer)
-    total += use_j + use_m + use_t
+    use_j = _greedy_take_single_cap(buckets[(True, False, False)], max_junior)
+    use_m = _greedy_take_single_cap(buckets[(False, True, False)], max_major)
+    use_t = _greedy_take_single_cap(buckets[(False, False, True)], max_transfer)
+    base += use_j + use_m + use_t
 
-    r_j = max_junior - use_j
-    r_m = max_major - use_m
-    r_t = max_transfer - use_t
+    r_j = max(0.0, max_junior - use_j)
+    r_m = max(0.0, max_major - use_m)
+    r_t = max(0.0, max_transfer - use_t)
 
-    b_jm = buckets[(True, True, False)]
-    b_jt = buckets[(True, False, True)]
-    b_mt = buckets[(False, True, True)]
-    b_jmt = buckets[(True, True, True)]
-
-    jm_hi = min(b_jm, r_j, r_m)
-    jm_candidates = {
-        0.0,
-        jm_hi,
-        r_j - b_jt,
-        r_m - b_mt,
-        r_j - b_jt - b_jmt,
-        r_m - b_mt - b_jmt,
-        r_j - b_jmt,
-        r_m - b_jmt,
-        (r_j + r_m - r_t) / 2.0,
-        r_j - r_t,
-        r_m - r_t,
-        r_j + r_m - r_t,
-    }
+    p_jm = _prefix_sums_desc(buckets[(True, True, False)])
+    p_jt = _prefix_sums_desc(buckets[(True, False, True)])
+    p_mt = _prefix_sums_desc(buckets[(False, True, True)])
+    p_jmt = _prefix_sums_desc(buckets[(True, True, True)])
 
     best_multi = 0.0
-    for raw_jm in jm_candidates:
-        x_jm = _clamp(raw_jm, 0.0, jm_hi)
-        rem_j_after_jm = r_j - x_jm
-        rem_m_after_jm = r_m - x_jm
-        jt_hi = min(b_jt, rem_j_after_jm, r_t)
-        jt_candidates = {
-            0.0,
-            jt_hi,
-            rem_j_after_jm - b_jmt,
-            r_t - b_mt,
-            r_t - rem_m_after_jm,
-            r_t - b_mt - b_jmt,
-            r_t - rem_m_after_jm - b_jmt,
-        }
-        for raw_jt in jt_candidates:
-            x_jt = _clamp(raw_jt, 0.0, jt_hi)
-            score = _max_given_jm_jt(
-                x_jm, x_jt, r_j, r_m, r_t, b_mt, b_jmt
-            )
-            if score > best_multi:
-                best_multi = score
+    for s_jm in p_jm:
+        if s_jm > r_j + 1e-9 or s_jm > r_m + 1e-9:
+            break
+        for s_jt in p_jt:
+            if s_jm + s_jt > r_j + 1e-9 or s_jt > r_t + 1e-9:
+                break
+            for s_mt in p_mt:
+                if s_jm + s_mt > r_m + 1e-9 or s_jt + s_mt > r_t + 1e-9:
+                    break
+                rem_jmt = min(r_j - s_jm - s_jt, r_m - s_jm - s_mt, r_t - s_jt - s_mt)
+                if rem_jmt < -1e-9:
+                    continue
+                rem_jmt = max(0.0, rem_jmt)
+                idx = bisect_right(p_jmt, rem_jmt + 1e-9) - 1
+                score = s_jm + s_jt + s_mt + p_jmt[idx]
+                if score > best_multi:
+                    best_multi = score
 
-    return round(total + best_multi, 6)
+    return round(base + best_multi, 6)
 
 
 def _credit_for_course(
@@ -226,7 +198,7 @@ def _is_science_course(spec: DegreeSpec, code: str) -> bool:
     parsed = parse_course_code(code)
     if not parsed or parsed[2]:
         return False
-    return parsed[0] in spec.science_departments
+    return parsed[0] in spec.science_departments and code not in spec.science_excluded_courses
 
 
 def _is_junior_course(code: str) -> bool:

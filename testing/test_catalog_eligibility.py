@@ -198,6 +198,19 @@ class TestCanTakeManualAndFailClosed:
         assert res_310["check_manually"] is False
         assert res_310["manual_requirements"] == []
 
+    def test_empty_raw_text_manual_approval_fails_closed(self):
+        custom = CorpusCatalog(
+            raw_prereqs={"TEST 499": ""},
+            asts={"TEST 499": {"node_type": "MANUAL_APPROVAL", "raw_text": ""}},
+        )
+        res = custom.can_take("TEST 499", {})
+        assert res["status"] == STATUS_CHECK_MANUALLY
+        assert res["display_status"] == "check manually"
+        assert res["eligible"] is False
+        assert res["check_manually"] is True
+        assert res["manual_only_blocker"] is True
+        assert res["manual_requirements"] == ["Manual approval required"]
+
     def test_corpus_wide_manual_approval_safety_gate(self):
         cat = load_corpus_catalog()
         manual_courses = [

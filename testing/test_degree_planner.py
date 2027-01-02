@@ -214,6 +214,25 @@ class TestScopesCapAwarenessAndConvenience:
         # Missing specifically required 100-level ENGL 102 still surfaces for breadth_english_102
         assert "breadth_english_102" in by_code["ENGL 102"]["satisfies_requirements"]
 
+    def test_symmetric_mutual_exclusion_blocks_primary_candidates(self):
+        planner = DegreePlanner(stream="general")
+        taken = {"DESN 240": "B", "MATH 335": "B+"}
+        report = planner.evaluate(taken)
+        rem_by_id = {r["id"]: r for r in report["remaining"]}
+
+        assert "CMPT 250" not in rem_by_id["stream_general_200_choice"]["candidate_courses"]
+        assert "CMPT 250" not in rem_by_id["major_total_cmpt"]["candidate_courses"]
+        assert "CMPT 340" not in rem_by_id["major_total_cmpt"]["candidate_courses"]
+
+        major_next = planner.eligible_next(taken, scope="major")
+        by_code = {
+            r["course_code"]: r
+            for bucket in ("eligible", "check_manually", "ineligible")
+            for r in major_next[bucket]
+        }
+        assert by_code["CMPT 250"]["satisfies_requirements"] == []
+        assert by_code["CMPT 340"]["satisfies_requirements"] == []
+
     def test_scope_all_major_degree_and_invalid(self):
         planner = DegreePlanner(stream="general")
         all_next = planner.eligible_next({}, scope="all")

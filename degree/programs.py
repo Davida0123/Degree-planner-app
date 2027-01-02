@@ -326,6 +326,7 @@ def get_bsc_cs_degree(
         max_major_credits=60.0,
         min_science_credits=72.0,
         science_departments=SCIENCE_DEPARTMENTS,
+        science_excluded_courses=frozenset({"CMPT 104", "MATH 160", "MATH 170"}),
         max_transfer_credits=60.0,
         min_overall_gpa=2.0,
         min_major_gpa=2.0,
