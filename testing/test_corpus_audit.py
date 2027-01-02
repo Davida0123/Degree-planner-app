@@ -353,38 +353,38 @@ def test_committed_audit_matches_live_parser_without_catalog_file(
     tp = committed_report["summary"]["templates"]
 
     assert ds["total"] == 1229
-    assert ds["structured"] == 917
-    assert ds["manual_approval"] == 312
-    assert ds["manual_full"] == 84
-    assert ds["manual_partial"] == 228
-    assert ds["manual_approval_nodes"] == 414
-    assert ds["pct_structured"] == 74.61
-    assert ds["pct_manual_approval"] == 25.39
+    assert ds["structured"] == 894
+    assert ds["manual_approval"] == 335
+    assert ds["manual_full"] == 165
+    assert ds["manual_partial"] == 170
+    assert ds["manual_approval_nodes"] == 392
+    assert ds["pct_structured"] == 72.74
+    assert ds["pct_manual_approval"] == 27.26
     assert ds["override_hits"] == 1
     assert ds["warning_counts"] == {
-        "AMBIGUOUS_PRECEDENCE": 82,
+        "AMBIGUOUS_PRECEDENCE": 85,
         "HEURISTIC_ADJACENT_COURSES": 1,
-        "UNKNOWN_COURSE_CODE": 143,
+        "UNKNOWN_COURSE_CODE": 120,
     }
 
     assert cc["total_courses"] == 2195
     assert cc["na_courses"] == 561
     assert cc["non_na_courses"] == 1634
-    assert cc["pure_structured_asts"] == 1258
-    assert cc["courses_with_manual_approval"] == 376
-    assert cc["manual_approval_nodes"] == 479
-    assert cc["pct_structured"] == 76.99
-    assert cc["pct_manual_approval"] == 23.01
+    assert cc["pure_structured_asts"] == 1231
+    assert cc["courses_with_manual_approval"] == 403
+    assert cc["manual_approval_nodes"] == 461
+    assert cc["pct_structured"] == 75.34
+    assert cc["pct_manual_approval"] == 24.66
     assert cc["override_hits"] == 1
     assert cc["warning_counts"] == {
-        "AMBIGUOUS_PRECEDENCE": 90,
+        "AMBIGUOUS_PRECEDENCE": 93,
         "HEURISTIC_ADJACENT_COURSES": 1,
-        "UNKNOWN_COURSE_CODE": 207,
+        "UNKNOWN_COURSE_CODE": 179,
     }
 
     assert tp["distinct_templates"] == 493
-    assert tp["structured_only_templates"] == 238
-    assert tp["manual_only_templates"] == 255
+    assert tp["structured_only_templates"] == 215
+    assert tp["manual_only_templates"] == 278
     assert tp["mixed_templates"] == 0
     assert tp["max_examples_per_template"] == 3
 

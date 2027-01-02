@@ -1727,14 +1727,12 @@ def _parse_at_least_n(
     parts = split_at_top_level(inner, TOP_LEVEL_OR_RE)
     if len(parts) < 2 or count > len(parts):
         return None
-    if ambiguous_state is not None and (
-        len(split_at_top_level(inner, r";")) > 1
-        or any(
-            _has_parseable_rule(p) and len(split_at_top_level(p, r"\band\b")) > 1
-            for p in parts
-        )
+    if len(split_at_top_level(inner, r";")) > 1 or any(
+        len(split_at_top_level(p, r"\band\b")) > 1 for p in parts
     ):
-        ambiguous_state["found"] = True
+        if ambiguous_state is not None:
+            ambiguous_state["found"] = True
+        return None
     children = _parse_branch_list(
         inner,
         "OR",
@@ -2292,11 +2290,13 @@ def _parse_branch_list(
                         if has_semi_or and (has_semi_and or has_trailing_bare):
                             or_branches = split_at_top_level(recurse_expr, r";\s*or\b")
                             if len(or_branches) > 1:
-                                if ambiguous_state is not None and any(
+                                if any(
                                     len(split_at_top_level(b, r";")) > 1
                                     for b in or_branches
                                 ):
-                                    ambiguous_state["found"] = True
+                                    if ambiguous_state is not None:
+                                        ambiguous_state["found"] = True
+                                    return None
                                 sub_op = "OR"
                                 scope_g, stripped_0 = _strip_leading_grade_scope(
                                     or_branches[0]
@@ -2326,12 +2326,13 @@ def _parse_branch_list(
                     elif recurse_expr:
                         or_subs = split_at_top_level(recurse_expr, TOP_LEVEL_OR_RE)
                         if len(or_subs) > 1:
-                            if ambiguous_state is not None and any(
-                                _has_parseable_rule(p)
-                                and len(split_at_top_level(p, r"\band\b")) > 1
+                            if any(
+                                len(split_at_top_level(p, r"\band\b")) > 1
                                 for p in or_subs
                             ):
-                                ambiguous_state["found"] = True
+                                if ambiguous_state is not None:
+                                    ambiguous_state["found"] = True
+                                return None
                             sub_op = "OR"
                             sub_parts = or_subs
                         else:
@@ -2426,10 +2427,12 @@ def _parse_expr(
         if has_semi_or and (has_semi_and or has_trailing_bare_after_semi_or):
             or_branches = split_at_top_level(expr, r";\s*or\b")
             if len(or_branches) > 1:
-                if ambiguous_state is not None and any(
+                if any(
                     len(split_at_top_level(branch, r";")) > 1 for branch in or_branches
                 ):
-                    ambiguous_state["found"] = True
+                    if ambiguous_state is not None:
+                        ambiguous_state["found"] = True
+                    return make_course_node(expr)
                 scope_grade, stripped_first = _strip_leading_grade_scope(or_branches[0])
                 current_grade = scope_grade or inherited_grade
                 branches = [stripped_first] + or_branches[1:]
@@ -2501,11 +2504,10 @@ def _parse_expr(
     # 3. Lowest precedence binary operator: OR
     or_parts = split_at_top_level(expr, TOP_LEVEL_OR_RE)
     if len(or_parts) > 1:
-        if ambiguous_state is not None and any(
-            _has_parseable_rule(p) and len(split_at_top_level(p, r"\band\b")) > 1
-            for p in or_parts
-        ):
-            ambiguous_state["found"] = True
+        if any(len(split_at_top_level(p, r"\band\b")) > 1 for p in or_parts):
+            if ambiguous_state is not None:
+                ambiguous_state["found"] = True
+            return make_course_node(expr)
         return _parse_branches_with_trailing_exclusion(
             expr, "OR", or_parts, current_grade, ambiguous_state
         )

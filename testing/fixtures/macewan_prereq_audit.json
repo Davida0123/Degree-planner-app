@@ -7,40 +7,40 @@
   "summary": {
     "distinct_strings": {
       "total": 1229,
-      "structured": 917,
-      "manual_approval": 312,
-      "manual_full": 84,
-      "manual_partial": 228,
-      "manual_approval_nodes": 414,
-      "pct_structured": 74.61,
-      "pct_manual_approval": 25.39,
+      "structured": 894,
+      "manual_approval": 335,
+      "manual_full": 165,
+      "manual_partial": 170,
+      "manual_approval_nodes": 392,
+      "pct_structured": 72.74,
+      "pct_manual_approval": 27.26,
       "override_hits": 1,
       "warning_counts": {
-        "AMBIGUOUS_PRECEDENCE": 82,
+        "AMBIGUOUS_PRECEDENCE": 85,
         "HEURISTIC_ADJACENT_COURSES": 1,
-        "UNKNOWN_COURSE_CODE": 143
+        "UNKNOWN_COURSE_CODE": 120
       }
     },
     "catalog_courses": {
       "total_courses": 2195,
       "na_courses": 561,
       "non_na_courses": 1634,
-      "pure_structured_asts": 1258,
-      "courses_with_manual_approval": 376,
-      "manual_approval_nodes": 479,
-      "pct_structured": 76.99,
-      "pct_manual_approval": 23.01,
+      "pure_structured_asts": 1231,
+      "courses_with_manual_approval": 403,
+      "manual_approval_nodes": 461,
+      "pct_structured": 75.34,
+      "pct_manual_approval": 24.66,
       "override_hits": 1,
       "warning_counts": {
-        "AMBIGUOUS_PRECEDENCE": 90,
+        "AMBIGUOUS_PRECEDENCE": 93,
         "HEURISTIC_ADJACENT_COURSES": 1,
-        "UNKNOWN_COURSE_CODE": 207
+        "UNKNOWN_COURSE_CODE": 179
       }
     },
     "templates": {
       "distinct_templates": 493,
-      "structured_only_templates": 238,
-      "manual_only_templates": 255,
+      "structured_only_templates": 215,
+      "manual_only_templates": 278,
       "mixed_templates": 0,
       "max_examples_per_template": 3
     }
@@ -3034,7 +3034,7 @@
       "count": 1,
       "course_count": 5,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -3047,7 +3047,7 @@
             "SOCI 428",
             "SOCI 429"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -3770,7 +3770,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -3779,7 +3779,7 @@
           "courses": [
             "ACCT 493"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -3968,7 +3968,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -3977,7 +3977,7 @@
           "courses": [
             "MGMT 261"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -4256,7 +4256,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -4265,7 +4265,7 @@
           "courses": [
             "ACCT 430"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -4328,7 +4328,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -4337,7 +4337,7 @@
           "courses": [
             "BUSN 340"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -4400,7 +4400,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -4409,7 +4409,7 @@
           "courses": [
             "PSSC 285"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -4418,7 +4418,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -4427,7 +4427,7 @@
           "courses": [
             "OAMS 130"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -4436,7 +4436,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -4445,7 +4445,7 @@
           "courses": [
             "MUSC 207"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -4922,7 +4922,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -4931,7 +4931,7 @@
           "courses": [
             "MGTS 485"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -5390,7 +5390,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -5399,7 +5399,7 @@
           "courses": [
             "PHYS 252"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -5408,7 +5408,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -5417,7 +5417,7 @@
           "courses": [
             "PHYS 226"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -5426,7 +5426,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -5435,7 +5435,7 @@
           "courses": [
             "PHYS 324"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -5534,7 +5534,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -5543,7 +5543,7 @@
           "courses": [
             "EASC 406"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -5714,7 +5714,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -5723,7 +5723,7 @@
           "courses": [
             "ENGL 496"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -5768,7 +5768,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -5777,7 +5777,7 @@
           "courses": [
             "EASC 375"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -6686,7 +6686,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -6695,7 +6695,7 @@
           "courses": [
             "BCSC 308"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -7388,7 +7388,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -7397,7 +7397,7 @@
           "courses": [
             "PNRS 423"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -7586,7 +7586,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -7595,7 +7595,7 @@
           "courses": [
             "PNRS 420"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -8810,7 +8810,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -8819,7 +8819,7 @@
           "courses": [
             "STAT 371"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -8828,7 +8828,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -8837,7 +8837,7 @@
           "courses": [
             "MATH 336"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -8846,7 +8846,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -8855,7 +8855,7 @@
           "courses": [
             "BIOL 211"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -8882,7 +8882,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -8891,7 +8891,7 @@
           "courses": [
             "STAT 266"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -9512,7 +9512,7 @@
       "count": 1,
       "course_count": 1,
       "result_classes": {
-        "STRUCTURED": 1
+        "MANUAL_APPROVAL": 1
       },
       "examples": [
         {
@@ -9521,7 +9521,7 @@
           "courses": [
             "PHYS 244"
           ],
-          "result_class": "STRUCTURED"
+          "result_class": "MANUAL_APPROVAL"
         }
       ]
     },
@@ -10307,46 +10307,19 @@
       "courses": [
         "ACCT 493"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "(<COURSE> or <COURSE>) and (<COURSE> or <COURSE>) and (<COURSE> or <COURSE>) or (<COURSE> or <COURSE> or <COURSE>); <COURSE> or <COURSE> are strongly recommended for this course.",
-      "ast_sha256": "a3453772073ad785",
+      "ast_sha256": "8f960cc6202df648",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ACCT 261 was not found in known catalog.",
-          "unknown_course_code": "ACCT 261"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ACCT 392 was not found in known catalog.",
-          "unknown_course_code": "ACCT 392"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course FNCE 301 was not found in known catalog.",
-          "unknown_course_code": "FNCE 301"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ACCT 255 was not found in known catalog.",
-          "unknown_course_code": "ACCT 255"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ACCT 318 was not found in known catalog.",
-          "unknown_course_code": "ACCT 318"
         }
       ]
     },
@@ -10778,14 +10751,13 @@
       "result_class": "MANUAL_APPROVAL",
       "root_node_type": "OR",
       "node_types": [
-        "AND",
         "MANUAL_APPROVAL",
         "OR"
       ],
-      "manual_node_count": 6,
+      "manual_node_count": 2,
       "override_hit": false,
       "template": "(rn or rpn and minimum grade of <GRADE> in a <NUM>-credit <NUM> or <NUM>-level university statistics course) or (credit in (<COURSE> & <COURSE>) or (<COURSE> & <COURSE> & <COURSE>) and a <NUM> credit <NUM> or <NUM>-level university statistics course).",
-      "ast_sha256": "03337f323ee66076",
+      "ast_sha256": "62be4eab64cf426f",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -11081,18 +11053,15 @@
       "courses": [
         "EASC 406"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "LEVEL_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE> or minimum grades of <GRADE> in <COURSE> and <COURSE> and a <GRADE> in any <NUM>-level <DEPT> course.",
-      "ast_sha256": "072eafad30358db3",
+      "ast_sha256": "3907d21e1f938127",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -11258,14 +11227,18 @@
       "root_node_type": "AND",
       "node_types": [
         "AND",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 3,
+      "manual_node_count": 2,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in at least one <NUM>-level course in biological sciences, chemistry, or earth and planetary sciences; faculty mentors may require specific prerequisites according to the project needs.",
-      "ast_sha256": "505a466e7da0eb10",
-      "warnings": []
+      "ast_sha256": "fd10c2685cb48aed",
+      "warnings": [
+        {
+          "kind": "AMBIGUOUS_PRECEDENCE",
+          "detail": "Unparenthesized mixed AND/OR without explicit grouping."
+        }
+      ]
     },
     {
       "id": "P0046",
@@ -12016,31 +11989,18 @@
         "BICM 450"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE>, <COURSE>, or <COURSE>, plus a minimum grade of <GRADE> in one additional course from the following list: <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>.",
-      "ast_sha256": "8ed9c2adcdf946e7",
+      "ast_sha256": "03b76be5371a3efd",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course BICM 320 was not found in known catalog.",
-          "unknown_course_code": "BICM 320"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course BICM 330 was not found in known catalog.",
-          "unknown_course_code": "BICM 330"
         }
       ]
     },
@@ -12108,17 +12068,14 @@
         "BIOL 371"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE> or in <COURSE> and with consent of the department.",
-      "ast_sha256": "3f287ffaaef49958",
+      "ast_sha256": "100edadbe860fe6a",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -12781,17 +12738,15 @@
       "courses": [
         "EASC 375"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE>, or in both <COURSE> and <COURSE>.",
-      "ast_sha256": "85489308f6665436",
+      "ast_sha256": "4e553b9d63b40c22",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -13044,42 +12999,19 @@
       "courses": [
         "ENGL 496"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "CREDIT_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE>, <NUM>, <NUM>, <NUM>, or <NUM> and in <NUM> credits of <NUM>- or <NUM>-level <DEPT> courses.",
-      "ast_sha256": "a457832f52631f8b",
+      "ast_sha256": "89a434e007aa3571",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ENGL 267 was not found in known catalog.",
-          "unknown_course_code": "ENGL 267"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ENGL 392 was not found in known catalog.",
-          "unknown_course_code": "ENGL 392"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ENGL 393 was not found in known catalog.",
-          "unknown_course_code": "ENGL 393"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ENGL 394 was not found in known catalog.",
-          "unknown_course_code": "ENGL 394"
         }
       ]
     },
@@ -13622,17 +13554,15 @@
       "courses": [
         "PHYS 252"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE> or <COURSE>, and in <COURSE>, and one of <COURSE>, <COURSE>, or <COURSE>.",
-      "ast_sha256": "7734872353d9bec4",
+      "ast_sha256": "b1810ea37e854a76",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -13646,17 +13576,15 @@
       "courses": [
         "PHYS 226"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE> or <COURSE>, and in one of <COURSE>, <COURSE>, or <COURSE>.",
-      "ast_sha256": "3d1468446c9a3f0c",
+      "ast_sha256": "ce2ae26defc7d35f",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -13705,17 +13633,15 @@
       "courses": [
         "PHYS 324"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE> or <COURSE>, or in both <COURSE> and <COURSE>.",
-      "ast_sha256": "9c0e8d32f6117b6b",
+      "ast_sha256": "a9e42d681ab95506",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -14180,23 +14106,16 @@
       "root_node_type": "AND",
       "node_types": [
         "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 2,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE> or <NUM> and consent of the department; individual instructors may require specific prerequisites.",
-      "ast_sha256": "68e058e535c2552e",
+      "ast_sha256": "0d457d14990b3dea",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course SOCI 315 was not found in known catalog.",
-          "unknown_course_code": "SOCI 315"
         }
       ]
     },
@@ -14327,26 +14246,18 @@
         "SOCI 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE> or <NUM> and consent of the department.",
-      "ast_sha256": "d6de099619e499c2",
+      "ast_sha256": "e9b8ba93f0af1022",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course SOCI 315 was not found in known catalog.",
-          "unknown_course_code": "SOCI 315"
         }
       ]
     },
@@ -15855,17 +15766,14 @@
         "ECON 389"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 3,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in the following: <NUM>) <COURSE> or <COURSE>, <NUM>) <COURSE> or both <COURSE> and <COURSE>, and <NUM>) <COURSE> or <COURSE>.",
-      "ast_sha256": "cf2d2c4cc91f9ef4",
+      "ast_sha256": "baa71d55a1159061",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -15943,18 +15851,14 @@
         "ECON 489"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "CREDIT_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grade of <GRADE> in <COURSE>, or both <COURSE> and <NUM> credits <DEPT>, or consent of the department.",
-      "ast_sha256": "96d73a683db60dc4",
+      "ast_sha256": "d315703be845dbf0",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -15986,26 +15890,19 @@
       "courses": [
         "BCSC 308"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "a minimum grades of <GRADE> in <COURSE> and in <COURSE> or <COURSE>.",
-      "ast_sha256": "398fe76ff693c253",
+      "ast_sha256": "2f3d35f85cbf9e54",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course BCSC 301 was not found in known catalog.",
-          "unknown_course_code": "BCSC 301"
         }
       ]
     },
@@ -16641,17 +16538,14 @@
         "AGAD 240"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> and <COURSE>, or for non-aacm students, completion of <NUM> credits.",
-      "ast_sha256": "8306a3140dad8298",
+      "ast_sha256": "b51c2224097ed659",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -16862,17 +16756,14 @@
         "ARTE 308"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> and <COURSE> or consent of department.",
-      "ast_sha256": "35ec97c6f6def383",
+      "ast_sha256": "fc63006892b729a8",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -18775,17 +18666,14 @@
         "ENGL 086"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 5,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "eal placement test (reading/writing <NUM>) or ielts <NUM> or toefl ibt <NUM> or cael <NUM> or minimum <GRADE> in <COURSE> and minimum <GRADE> <COURSE>.",
-      "ast_sha256": "d59f4dbd655e3f53",
+      "ast_sha256": "da457a14ba3d1a80",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -18800,17 +18688,14 @@
         "ENGL 087"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 4,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "eal placement test (speaking/listening <NUM>) or ielts <NUM> or toefl ibt <NUM> or cael <NUM> or minimum <GRADE> in <COURSE> and minimum <GRADE> in <COURSE>.",
-      "ast_sha256": "262f611458620ddc",
+      "ast_sha256": "37be803479387b96",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -19083,17 +18968,14 @@
         "ECCS 380"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, <COURSE>, minimum grade of <GRADE> in <COURSE>, <COURSE> or with consent of the department.",
-      "ast_sha256": "9a48b45098f730bc",
+      "ast_sha256": "e79c5c9cdb23fcd0",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -19143,17 +19025,14 @@
         "ECCS 425"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> and <COURSE> or a current ba or bsc student with a minimum grade of <GRADE> in an <DEPT>, <DEPT>, <DEPT>, or <DEPT> course and second-year standing.",
-      "ast_sha256": "c10ad1b2cf294704",
+      "ast_sha256": "139a1e5639f357bd",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -19257,17 +19136,14 @@
         "ECDV 155"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, and <COURSE> or consent of the department.",
-      "ast_sha256": "64f6710fe2e57e67",
+      "ast_sha256": "cb8e7c1bb2e830a7",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -19545,10 +19421,10 @@
         "MANUAL_APPROVAL",
         "OR"
       ],
-      "manual_node_count": 3,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> and (<COURSE> or <COURSE> or <COURSE> or <COURSE>), and (<COURSE> or <COURSE> or <COURSE> or <COURSE> or <COURSE>); or a ba or bsc student with 2nd year standing and min grade of <GRADE> in both <COURSE> and (<COURSE> or <COURSE>).",
-      "ast_sha256": "f2a83e3bdc3773af",
+      "ast_sha256": "2c77582f4c875ee0",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -19719,17 +19595,15 @@
       "courses": [
         "OAMS 130"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> or <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>.",
-      "ast_sha256": "63ec7d692a1ba8a3",
+      "ast_sha256": "8b42e0d71db59c10",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -19980,46 +19854,19 @@
       "courses": [
         "MGMT 261"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> and (<COURSE> and <COURSE>) or (<COURSE> and <COURSE> and <COURSE>).",
-      "ast_sha256": "0c29982498cd9991",
+      "ast_sha256": "f18d98815dca11ff",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course MGMT 211 was not found in known catalog.",
-          "unknown_course_code": "MGMT 211"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course MGMT 240 was not found in known catalog.",
-          "unknown_course_code": "MGMT 240"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ACCT 218 was not found in known catalog.",
-          "unknown_course_code": "ACCT 218"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course MGMT 131 was not found in known catalog.",
-          "unknown_course_code": "MGMT 131"
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course PGMT 125 was not found in known catalog.",
-          "unknown_course_code": "PGMT 125"
         }
       ]
     },
@@ -20600,17 +20447,14 @@
         "INTA 412"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, or for non-bfa students, completion of <NUM> credits and consent of the department.",
-      "ast_sha256": "d4f508f7e320ac9f",
+      "ast_sha256": "87956269e4958a1b",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -20997,17 +20841,14 @@
         "BUSN 496"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, or <COURSE> and <COURSE>, or consent of the department.",
-      "ast_sha256": "0390e5fac3a143e3",
+      "ast_sha256": "c29fe560cd76da18",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -21280,17 +21121,15 @@
       "courses": [
         "MGTS 485"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, and <COURSE> or <COURSE>.",
-      "ast_sha256": "4b1df44c93671cd6",
+      "ast_sha256": "c0d35760b19fcef6",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -21322,26 +21161,19 @@
       "courses": [
         "ACCT 430"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> and minimum grade of <GRADE> in <COURSE> or <COURSE>.",
-      "ast_sha256": "e23c73a7f5840b78",
+      "ast_sha256": "afe428d479158246",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ACCT 322 was not found in known catalog.",
-          "unknown_course_code": "ACCT 322"
         }
       ]
     },
@@ -21810,26 +21642,19 @@
       "courses": [
         "MUSC 207"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> or <COURSE>, and <COURSE>.",
-      "ast_sha256": "de959621308635cd",
+      "ast_sha256": "9bfe8a5e8b0e91f0",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course MUSC 102 was not found in known catalog.",
-          "unknown_course_code": "MUSC 102"
         }
       ]
     },
@@ -21899,17 +21724,14 @@
         "MUSC 427"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> and <NUM> or consent of the music department.",
-      "ast_sha256": "a5d2f3a9cc49730c",
+      "ast_sha256": "0567e0f42a853c00",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -22432,17 +22254,14 @@
         "MUSC 416"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> and <COURSE> or consent of the music department.",
-      "ast_sha256": "c64eed733c2c8fd9",
+      "ast_sha256": "8913fb05d9f4a534",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -23230,17 +23049,14 @@
         "EOPT 063"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grade of <GRADE> in <COURSE> and <COURSE> or equivalent on the placement test.",
-      "ast_sha256": "963839adc70f133b",
+      "ast_sha256": "356095637216225c",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -24010,17 +23826,14 @@
         "BCSC 332"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grade of <GRADE> in <COURSE> and in one of english <NUM>, <NUM>, or <NUM>.",
-      "ast_sha256": "8d05b59d49f99d9c",
+      "ast_sha256": "7f8ec4b60aadeb81",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -24329,17 +24142,14 @@
         "BCSC 480"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grade of <GRADE> in <COURSE> or <COURSE> and permission.",
-      "ast_sha256": "ed4ddcdb764ead17",
+      "ast_sha256": "074371130a6468b6",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -25546,17 +25356,15 @@
       "courses": [
         "PNRS 420"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grade of <GRADE> in <COURSE> or <COURSE>, and <COURSE>.",
-      "ast_sha256": "ac015ddf50ff1727",
+      "ast_sha256": "551ff81f903fd722",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -25872,17 +25680,15 @@
       "courses": [
         "PNRS 423"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grade of <GRADE> in <COURSE> and <COURSE>, and <COURSE> or <COURSE>.",
-      "ast_sha256": "b02d87d4b1ae9cea",
+      "ast_sha256": "9cd89195752e3848",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -26043,17 +25849,14 @@
         "POLS 315"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grade of <GRADE> in <COURSE> and <NUM>, or consent of the department.",
-      "ast_sha256": "5916fc2de3ea7f0c",
+      "ast_sha256": "3aaf89ebfc588a60",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -27115,18 +26918,14 @@
         "SOCI 449"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grade of <GRADE> in at least one <NUM>-level <DEPT> course and a minimum grade of <GRADE> in <COURSE> or <COURSE> or consent of the department.",
-      "ast_sha256": "e99b445baf4c12ee",
+      "ast_sha256": "945b62f43d23ca77",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -27410,17 +27209,14 @@
         "BIOL 421"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE>, and in any two of <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, or <COURSE>, one of which must have a lab, or consent of the department.",
-      "ast_sha256": "7cc568c8263031eb",
+      "ast_sha256": "a5350760b6d4ef73",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -28050,18 +27846,15 @@
       "courses": [
         "BIOL 211"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "LEVEL_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> or <COURSE>, and in any <NUM>-level <DEPT> course.",
-      "ast_sha256": "42f054ad3769c22b",
+      "ast_sha256": "74620ba1269d2775",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -28849,17 +28642,15 @@
       "courses": [
         "MATH 336"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> or <COURSE>, <COURSE>, <COURSE> and one of <COURSE> or <COURSE>.",
-      "ast_sha256": "c70be4c0d47bece0",
+      "ast_sha256": "f3706bb5ec7ba9a9",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29045,17 +28836,14 @@
         "POLS 309"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> and <NUM>, or consent of the department.",
-      "ast_sha256": "5916fc2de3ea7f0c",
+      "ast_sha256": "3aaf89ebfc588a60",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29071,17 +28859,14 @@
         "POLS 410"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> and <COURSE>, or consent of the department.",
-      "ast_sha256": "5916fc2de3ea7f0c",
+      "ast_sha256": "3aaf89ebfc588a60",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29097,17 +28882,14 @@
         "POLS 331"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> and <NUM> or consent of the department.",
-      "ast_sha256": "341aa5f93c293772",
+      "ast_sha256": "5f23cc0957d7bb2b",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29122,17 +28904,14 @@
         "POLS 324"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> and <NUM>, or consent of the department.",
-      "ast_sha256": "341aa5f93c293772",
+      "ast_sha256": "5f23cc0957d7bb2b",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29281,17 +29060,14 @@
         "PSYC 212"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE>, <COURSE>, and in <COURSE> or <COURSE> or equivalent, <COURSE> is strongly recommended.",
-      "ast_sha256": "d5e0d336b058ba45",
+      "ast_sha256": "092974da00fee1e8",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29475,17 +29251,14 @@
         "PSYC 438"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE>, <COURSE>, and <COURSE> or equivalent.",
-      "ast_sha256": "c35ea8549d54affa",
+      "ast_sha256": "6862ab3a2e81d339",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29555,18 +29328,14 @@
         "SOCI 424"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> and a <NUM>-level <DEPT> course or consent of the department.",
-      "ast_sha256": "affa38648ccc752c",
+      "ast_sha256": "235d4c1ca1c0bf49",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29645,26 +29414,19 @@
         "SOCI 428",
         "SOCI 429"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> or <COURSE> and one of <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE>, <COURSE> or <COURSE>.",
-      "ast_sha256": "716bdddc9219243c",
+      "ast_sha256": "88c15a20fc05e617",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course SOCI 327 was not found in known catalog.",
-          "unknown_course_code": "SOCI 327"
         }
       ]
     },
@@ -29675,18 +29437,14 @@
         "SOCI 470"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> and a <NUM>-level <DEPT> course or consent of the department.",
-      "ast_sha256": "9457063f13ed8b36",
+      "ast_sha256": "8865b282f6ccc8d4",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29701,18 +29459,14 @@
         "SOCI 490"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> and a <NUM>-level <DEPT>, or consent of the department.",
-      "ast_sha256": "0b6caf1caffecc37",
+      "ast_sha256": "ff1af632fb43be19",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29764,17 +29518,15 @@
       "courses": [
         "STAT 371"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE> or <COURSE> and one of <COURSE> or <COURSE>.",
-      "ast_sha256": "21df7e6fd4e42994",
+      "ast_sha256": "c3c622f48baa8a85",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -29807,17 +29559,15 @@
       "courses": [
         "STAT 266"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <COURSE>, <COURSE> or <COURSE>, and in either <COURSE> or <COURSE>.",
-      "ast_sha256": "59375eb49fd7867d",
+      "ast_sha256": "21756fb0ea1d16e6",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30185,17 +29935,14 @@
         "EASC 409"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in each of <COURSE>, <COURSE>, and <COURSE>, or consent of the department.",
-      "ast_sha256": "579011050f5c8cb9",
+      "ast_sha256": "e838d5ea6a110b38",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30229,17 +29976,14 @@
         "EASC 326"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in either <COURSE> and <COURSE>, or one of <COURSE> or <COURSE> and <COURSE>.",
-      "ast_sha256": "a7e9d40fc3d6a3e6",
+      "ast_sha256": "eab196ff994ffab3",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30279,17 +30023,14 @@
         "MATH 335"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in either <COURSE> or <NUM> and either <COURSE> and <COURSE> or <COURSE> and <COURSE>.",
-      "ast_sha256": "b4645dfdd3902261",
+      "ast_sha256": "d43e45e7471bc9f5",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30362,17 +30103,15 @@
       "courses": [
         "PHYS 244"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in one of <COURSE> or <COURSE>, and <COURSE>, and <COURSE> or <COURSE>.",
-      "ast_sha256": "22d96d0f3e98b38b",
+      "ast_sha256": "13259a7ed0d2086f",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30465,17 +30204,14 @@
         "SCIE 201"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in <COURSE> or <COURSE> and any <NUM>-level science course.",
-      "ast_sha256": "875a21da4cddc15c",
+      "ast_sha256": "21102a623fc4118c",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30490,17 +30226,14 @@
         "ACCT 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in one <NUM> level <DEPT> course and consent of the department chair or designate.",
-      "ast_sha256": "61084cbfb0dc6a6a",
+      "ast_sha256": "da7390d1713f5eb6",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30515,17 +30248,14 @@
         "HRMT 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in one <NUM> level <DEPT> course and consent of the department chair or designate.",
-      "ast_sha256": "0d7376539c370c00",
+      "ast_sha256": "3d178e142ff0795e",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30540,17 +30270,14 @@
         "INTB 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in one <NUM> level <DEPT> course and consent of the department chair or designate.",
-      "ast_sha256": "0f568877190703d8",
+      "ast_sha256": "7df64367676b4323",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30565,17 +30292,14 @@
         "LEGL 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in one <NUM> level <DEPT> course and consent of the department chair or designate.",
-      "ast_sha256": "1e2e1f78d34f173c",
+      "ast_sha256": "ccc1ff6efeec5ba3",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30608,17 +30332,14 @@
         "MARK 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in one <NUM> level <DEPT> course and consent of the department chair or designate.",
-      "ast_sha256": "89a036c4c051998b",
+      "ast_sha256": "70f34f277925c01b",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30633,17 +30354,14 @@
         "MGTS 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in one <NUM> level <DEPT> course and consent of the department chair or designate.",
-      "ast_sha256": "12017a2da9f7abd4",
+      "ast_sha256": "1837fbce1a4dbd6e",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30658,17 +30376,14 @@
         "ORGA 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in one <NUM> level <DEPT> course and consent of the department chair or designate.",
-      "ast_sha256": "3c754242a3ba1071",
+      "ast_sha256": "cca578e0e33ad2ef",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30683,17 +30398,14 @@
         "SCMT 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in one <NUM> level <DEPT> course and consent of the department chair or designate.",
-      "ast_sha256": "20c956887b9a0db3",
+      "ast_sha256": "ab563da6be45a166",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30708,17 +30420,14 @@
         "FNCE 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "LEVEL_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum of <GRADE> in one <NUM>-level <DEPT> course and consent of the department chair or designate.",
-      "ast_sha256": "91005d20acf866da",
+      "ast_sha256": "c35c715353f95021",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30842,17 +30551,14 @@
         "NURS 424"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, <COURSE>, and <COURSE> or with permission of instructor.",
-      "ast_sha256": "a2470b480b4b1522",
+      "ast_sha256": "93bf9f6c06a71493",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30886,17 +30592,14 @@
         "NURS 426"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, <COURSE>, and <COURSE> or permission of the instructor.",
-      "ast_sha256": "af8a90c0c7df2a4f",
+      "ast_sha256": "4c5447bd2876593c",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30911,17 +30614,14 @@
         "NURS 422"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, <COURSE>, and <COURSE> or with permission of the instructor.",
-      "ast_sha256": "6cf5dd2630f99560",
+      "ast_sha256": "c983227a0013e3fc",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30936,17 +30636,14 @@
         "NURS 432"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, <COURSE>, and <COURSE> or with the permission of instructor.",
-      "ast_sha256": "db625924e6ac0e31",
+      "ast_sha256": "f6b2e6e14ab380f8",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -30961,17 +30658,14 @@
         "NURS 428"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE>, <COURSE>, and <COURSE> or with the permission of the instructor.",
-      "ast_sha256": "69ef06bf8928b2e1",
+      "ast_sha256": "b0b319cc62657ee6",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -31419,26 +31113,19 @@
       "courses": [
         "BUSN 340"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> or <COURSE> and <COURSE>.",
-      "ast_sha256": "108b7e7e8573f458",
+      "ast_sha256": "b8956ddf0aa6c30c",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
           "detail": "Unparenthesized mixed AND/OR without explicit grouping."
-        },
-        {
-          "kind": "UNKNOWN_COURSE_CODE",
-          "detail": "Referenced course ORGA 201 was not found in known catalog.",
-          "unknown_course_code": "ORGA 201"
         }
       ]
     },
@@ -31735,17 +31422,14 @@
         "PHYS 030"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 4,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> or equivalent and (<COURSE> or <COURSE> or equivalent).",
-      "ast_sha256": "73f1e0c27093f2e6",
+      "ast_sha256": "09265a5973c6a243",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -31976,17 +31660,15 @@
       "courses": [
         "PSSC 285"
       ],
-      "result_class": "STRUCTURED",
-      "root_node_type": "OR",
+      "result_class": "MANUAL_APPROVAL",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 0,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> or <COURSE>, <COURSE> or <COURSE>, and <COURSE>.",
-      "ast_sha256": "e391dfe7baac6472",
+      "ast_sha256": "0024b714afe19b17",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -32125,16 +31807,14 @@
         "NURS 341"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 5,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "rn or rpn & minimum grade of <GRADE> in a <NUM>-credit <NUM> or <NUM>-level university statistics course or credit in <COURSE> & <COURSE> or <COURSE> & <COURSE> & <COURSE> and a <NUM> credit <NUM> or <NUM>-level university statistics course.",
-      "ast_sha256": "1913bf4bf034f0d6",
+      "ast_sha256": "55880f3a8f5fc960",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -32149,16 +31829,14 @@
         "NURS 346"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 3,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "rn or rpn and minimum grade of <GRADE> in a <NUM>-credit <NUM> or <NUM> level stats course.",
-      "ast_sha256": "7836c526bf7f7c62",
+      "ast_sha256": "028afc5f25eebc8b",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -32173,17 +31851,14 @@
         "PNRS 422"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "rpn or <COURSE>, <COURSE>, <COURSE> and minimum grade of <GRADE> in a <NUM>-credit university level <DEPT> course (excluding <COURSE>).",
-      "ast_sha256": "219ce5d2f46fea1b",
+      "ast_sha256": "0a3035d34f43a7d6",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -32198,17 +31873,14 @@
         "HLST 321"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "rpn or <COURSE> and minimum grade of <GRADE> in a <NUM>-credit university level <DEPT> course (excluding <COURSE>).",
-      "ast_sha256": "08ab9dcbc15dc60a",
+      "ast_sha256": "85e86eb689097b1e",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -32223,17 +31895,14 @@
         "HLST 320"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "rpn or minimum grade of <GRADE> in <COURSE> and a <NUM>-credit university level <DEPT> course.",
-      "ast_sha256": "bfa022c947be0950",
+      "ast_sha256": "c3e280166ed01be6",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",
@@ -32338,17 +32007,20 @@
         "PHYS 020"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "<COURSE> or equivalent and <COURSE> or equivalent.",
-      "ast_sha256": "bac15cd8b77d6797",
-      "warnings": []
+      "ast_sha256": "250a17bb5b6db737",
+      "warnings": [
+        {
+          "kind": "AMBIGUOUS_PRECEDENCE",
+          "detail": "Unparenthesized mixed AND/OR without explicit grouping."
+        }
+      ]
     },
     {
       "id": "P1143",
@@ -32809,16 +32481,20 @@
         "INTD 300"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "students must have second-year standing and be enrolled in, or have completed, a minimum of <NUM> credits.",
-      "ast_sha256": "5a7d1d7f91155b47",
-      "warnings": []
+      "ast_sha256": "f3a20453727f04df",
+      "warnings": [
+        {
+          "kind": "AMBIGUOUS_PRECEDENCE",
+          "detail": "Unparenthesized mixed AND/OR without explicit grouping."
+        }
+      ]
     },
     {
       "id": "P1169",
@@ -33841,17 +33517,14 @@
         "AEPS 497"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "AND",
-        "CREDIT_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
-      "manual_node_count": 2,
+      "manual_node_count": 1,
       "override_hit": false,
       "template": "third-year standing, and a minimum grade of <GRADE> in <NUM> credits of any combination of <DEPT>, <DEPT>, <DEPT>, or permission of the department.",
-      "ast_sha256": "4e282473c242bc2e",
+      "ast_sha256": "698345c4c76fbff9",
       "warnings": [
         {
           "kind": "AMBIGUOUS_PRECEDENCE",

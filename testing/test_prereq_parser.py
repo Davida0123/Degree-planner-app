@@ -208,7 +208,16 @@ def test_semicolons_and_precedence():
         course("ARTE 224"),
         manual("consent of department."),
     )
-    assert parse_prereq_to_ast("CMPT 101 and CMPT 103 or CMPT 114 and CMPT 115") == logic(
+    ambig_warnings = []
+    ambig_ast = parse_prereq_to_ast(
+        "CMPT 101 and CMPT 103 or CMPT 114 and CMPT 115",
+        warnings_out=ambig_warnings,
+    )
+    assert ambig_ast["node_type"] == "MANUAL_APPROVAL"
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in ambig_warnings)
+    assert evaluate_ast(ambig_ast, {"CMPT 101": "A", "CMPT 103": "A"})["satisfied"] is False
+
+    assert parse_prereq_to_ast("(CMPT 101 and CMPT 103) or (CMPT 114 and CMPT 115)") == logic(
         "OR",
         logic("AND", course("CMPT 101"), course("CMPT 103")),
         logic("AND", course("CMPT 114"), course("CMPT 115")),
@@ -838,7 +847,8 @@ def test_layer4_ambiguity_warning_and_audit_catalog(tmp_path):
         parse_prereq_to_ast(clear_raw, warnings_out=clear_warnings)
         assert [w for w in clear_warnings if w["kind"] == "AMBIGUOUS_PRECEDENCE"] == []
 
-    # No false negatives even when parens, editorial notes, or semicolons are present
+    # No false negatives even when parens, editorial notes, or semicolons are present;
+    # all unparenthesized mixed AND/OR expressions fail closed to MANUAL_APPROVAL.
     for ambig_raw in [
         "MSYS 200 and minimum grade of C- in ACCT 222 or ACCT 322.",
         "CMPT 101 or CMPT 103 and MATH 114 (Note: CMPT 103 is preferred).",
@@ -846,8 +856,9 @@ def test_layer4_ambiguity_warning_and_audit_catalog(tmp_path):
         "CMPT 101; CMPT 200 or CMPT 201 and MATH 114.",
     ]:
         ambig_warnings = []
-        parse_prereq_to_ast(ambig_raw, warnings_out=ambig_warnings)
+        ambig_ast = parse_prereq_to_ast(ambig_raw, warnings_out=ambig_warnings)
         assert len([w for w in ambig_warnings if w["kind"] == "AMBIGUOUS_PRECEDENCE"]) == 1
+        assert len(collect_manual_texts(ambig_ast)) >= 1
 
     sample_catalog = {
         "CMPT 101": {"Prerequisites": "N/A"},
@@ -866,12 +877,12 @@ def test_layer4_ambiguity_warning_and_audit_catalog(tmp_path):
 
     assert report["total_courses"] == 5
     assert report["non_na_courses"] == 4
-    assert report["pure_structured_asts"] == 3
-    assert report["courses_with_manual_approval"] == 1
-    assert report["manual_approval_nodes"] == 1
+    assert report["pure_structured_asts"] == 2
+    assert report["courses_with_manual_approval"] == 2
+    assert report["manual_approval_nodes"] == 2
     assert report["override_hits"] == 1
     assert report["warning_counts"] == {
-        "UNKNOWN_COURSE_CODE": 10,
+        "UNKNOWN_COURSE_CODE": 7,
         "AMBIGUOUS_PRECEDENCE": 1,
         "HEURISTIC_ADJACENT_COURSES": 1,
     }
@@ -1942,11 +1953,22 @@ def test_non_final_multi_branch_exclusions_and_paren_same_dept_comma_or_exclusio
     assert evaluate_ast(ast_semi_mid, {"CMPT 310": "A"})["satisfied"] is False
     assert evaluate_ast(ast_semi_mid, {"STAT 151": "A"})["satisfied"] is True
 
+    ast_case_b_ambig_warnings = []
     ast_case_b = parse_prereq_to_ast(
-        "a 300-level CMPT course or a 300-level MATH course, not including CMPT 310, and STAT 151."
+        "a 300-level CMPT course or a 300-level MATH course, not including CMPT 310, and STAT 151.",
+        warnings_out=ast_case_b_ambig_warnings,
     )
+    assert ast_case_b["node_type"] == "MANUAL_APPROVAL"
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in ast_case_b_ambig_warnings)
     assert evaluate_ast(ast_case_b, {"CMPT 310": "A"})["satisfied"] is False
-    assert evaluate_ast(ast_case_b, {"CMPT 305": "A"})["satisfied"] is True
+    assert evaluate_ast(ast_case_b, {"CMPT 305": "A"})["satisfied"] is False
+
+    ast_case_b_paren = parse_prereq_to_ast(
+        "(a 300-level CMPT course or a 300-level MATH course, not including CMPT 310) and STAT 151."
+    )
+    assert evaluate_ast(ast_case_b_paren, {"CMPT 310": "A", "STAT 151": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_case_b_paren, {"CMPT 305": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_case_b_paren, {"CMPT 305": "A", "STAT 151": "A"})["satisfied"] is True
 
     ast_case_b_manual = parse_prereq_to_ast(
         "a 300-level CMPT course or a 300-level MATH course, not including topics courses, and STAT 151."
@@ -2221,14 +2243,24 @@ def test_at_least_n_inner_grade_exclusion_plus_gpa_and_phrasing():
 
 
 def test_case_b_multi_dept_exclusions_grade_propagation_and_level_chains():
-    # Must-Fix #3a: trailing ";" on and_subs[0] in mixed "; or" + "; and" / bare ";"
+    # Must-Fix #3a: unparenthesized mixed "; or" + "; and" / bare ";" fails closed
     for raw in [
         "a 300-level CMPT course; or a 300-level MATH course, not including CMPT 310; and STAT 151",
         "a 300-level CMPT course; or a 300-level MATH course, not including CMPT 310; STAT 151",
     ]:
-        ast = parse_prereq_to_ast(raw)
+        w_3a = []
+        ast = parse_prereq_to_ast(raw, warnings_out=w_3a)
+        assert ast["node_type"] == "MANUAL_APPROVAL"
+        assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in w_3a)
         assert evaluate_ast(ast, {"CMPT 310": "A"})["satisfied"] is False
-        assert evaluate_ast(ast, {"CMPT 305": "A"})["satisfied"] is True
+        assert evaluate_ast(ast, {"CMPT 305": "A"})["satisfied"] is False
+
+    ast_3a_unambig = parse_prereq_to_ast(
+        "(a 300-level CMPT course; or a 300-level MATH course, not including CMPT 310); and STAT 151"
+    )
+    assert evaluate_ast(ast_3a_unambig, {"CMPT 310": "A", "STAT 151": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_3a_unambig, {"CMPT 305": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_3a_unambig, {"CMPT 305": "A", "STAT 151": "A"})["satisfied"] is True
 
     ast_3a_manual = parse_prereq_to_ast(
         "a 300-level CMPT course; or a 300-level MATH course, not including topics courses; and STAT 151"
@@ -2236,12 +2268,22 @@ def test_case_b_multi_dept_exclusions_grade_propagation_and_level_chains():
     assert ast_3a_manual["node_type"] == "MANUAL_APPROVAL"
     assert evaluate_ast(ast_3a_manual, {"CMPT 399": "A"})["satisfied"] is False
 
-    # Must-Fix #3b: exclusions on and_subs[1:-1] propagate to earlier wildcards or fail closed
+    # Must-Fix #3b: unparenthesized mixed or/and fails closed; parenthesized keeps exclusions
+    w_3b = []
     ast_3b = parse_prereq_to_ast(
-        "a 300-level CMPT course or STAT 151 and a 300-level MATH course, not including CMPT 310, and STAT 252"
+        "a 300-level CMPT course or STAT 151 and a 300-level MATH course, not including CMPT 310, and STAT 252",
+        warnings_out=w_3b,
     )
+    assert ast_3b["node_type"] == "MANUAL_APPROVAL"
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in w_3b)
     assert evaluate_ast(ast_3b, {"CMPT 310": "A"})["satisfied"] is False
-    assert evaluate_ast(ast_3b, {"CMPT 305": "A"})["satisfied"] is True
+    assert evaluate_ast(ast_3b, {"CMPT 305": "A"})["satisfied"] is False
+
+    ast_3b_paren = parse_prereq_to_ast(
+        "a 300-level CMPT course; or STAT 151 and a 300-level MATH course, not including CMPT 310, and STAT 252"
+    )
+    assert evaluate_ast(ast_3b_paren, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_3b_paren, {"CMPT 305": "A"})["satisfied"] is True
 
     ast_3b_manual = parse_prereq_to_ast(
         "a 300-level CMPT course or STAT 151 and a 300-level MATH course, not including topics courses, and STAT 252"
@@ -2258,13 +2300,23 @@ def test_case_b_multi_dept_exclusions_grade_propagation_and_level_chains():
         assert ast["node_type"] == "MANUAL_APPROVAL"
         assert evaluate_ast(ast, {"CMPT 200": "A"})["satisfied"] is False
 
-    # Must-Fix #3d: Case B preserves sub0_body leading grade on and_subs[1:]
+    # Must-Fix #3d: unparenthesized Case B fails closed; parenthesized preserves leading grade
+    w_3d = []
     ast_3d = parse_prereq_to_ast(
-        "a 300-level MATH course or a minimum grade of B in a 300-level CMPT course, not including CMPT 310, and STAT 151"
+        "a 300-level MATH course or a minimum grade of B in a 300-level CMPT course, not including CMPT 310, and STAT 151",
+        warnings_out=w_3d,
     )
+    assert ast_3d["node_type"] == "MANUAL_APPROVAL"
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in w_3d)
     assert evaluate_ast(ast_3d, {"CMPT 310": "B", "STAT 151": "B"})["satisfied"] is False
-    assert evaluate_ast(ast_3d, {"CMPT 305": "B", "STAT 151": "D"})["satisfied"] is False
-    assert evaluate_ast(ast_3d, {"CMPT 305": "B", "STAT 151": "B"})["satisfied"] is True
+    assert evaluate_ast(ast_3d, {"CMPT 305": "B", "STAT 151": "B"})["satisfied"] is False
+
+    ast_3d_paren = parse_prereq_to_ast(
+        "a 300-level MATH course or (a minimum grade of B in a 300-level CMPT course, not including CMPT 310, and STAT 151)"
+    )
+    assert evaluate_ast(ast_3d_paren, {"CMPT 310": "B", "STAT 151": "B"})["satisfied"] is False
+    assert evaluate_ast(ast_3d_paren, {"CMPT 305": "B", "STAT 151": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_3d_paren, {"CMPT 305": "B", "STAT 151": "B"})["satisfied"] is True
 
     # Must-Fix #4: multi-dept and any-dept "and" exclusions keep excluded courses excluded
     ast_4_level = parse_prereq_to_ast(
@@ -2307,12 +2359,22 @@ def test_case_b_multi_dept_exclusions_grade_propagation_and_level_chains():
         course("STAT 151"),
     )
 
-    # Must-Fix #5: multi-AND sibling grade propagation and synthetic slash parens
+    # Must-Fix #5: unparenthesized mixed AND/OR fails closed; unambiguous synthetic slash propagates
+    w_5_msys = []
     ast_5_msys = parse_prereq_to_ast(
-        "MSYS 200 and minimum grade of C- in ACCT 222 and ACCT 223 or ACCT 322."
+        "MSYS 200 and minimum grade of C- in ACCT 222 and ACCT 223 or ACCT 322.",
+        warnings_out=w_5_msys,
     )
+    assert ast_5_msys["node_type"] == "MANUAL_APPROVAL"
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in w_5_msys)
     assert evaluate_ast(ast_5_msys, {"ACCT 322": "D"})["satisfied"] is False
-    assert evaluate_ast(ast_5_msys, {"ACCT 322": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_5_msys, {"ACCT 322": "C-"})["satisfied"] is False
+
+    ast_5_msys_semi = parse_prereq_to_ast(
+        "MSYS 200 and minimum grade of C- in ACCT 222 and ACCT 223; or ACCT 322."
+    )
+    assert evaluate_ast(ast_5_msys_semi, {"ACCT 322": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_5_msys_semi, {"ACCT 322": "C-"})["satisfied"] is True
 
     ast_5_slash_or = parse_prereq_to_ast(
         "CMPT 101 or a minimum grade of B in CMPT 103 / CMPT 200 or STAT 151"
@@ -2542,7 +2604,7 @@ def test_at_least_n_ordering_phrasing_exclusion_boundaries_and_synthetic_marker(
 
     # Should-Fix #3: per-instance synthetic paren marker keeps user parens distinct
     ast_sf3 = parse_prereq_to_ast(
-        "CMPT 101 and a minimum grade of C- in (CMPT 103 or CMPT 200) and STAT 151 "
+        "CMPT 101 and a minimum grade of C- in (CMPT 103 or CMPT 200) and STAT 151; "
         "or a minimum grade of B in CMPT 103 / CMPT 200 or STAT 252"
     )
     assert "\ue000" not in json.dumps(ast_sf3)
@@ -2603,11 +2665,21 @@ def test_recursive_semicolon_exclusions_and_grade_propagation():
 
     for raw in [
         "CMPT 101; or CMPT 103 or minimum grade of C- in CMPT 200; or STAT 151",
-        "CMPT 101; or CMPT 103 and CMPT 200 or a minimum grade of C- in CMPT 201; or STAT 151",
+        "CMPT 101; or (CMPT 103 and CMPT 200) or a minimum grade of C- in CMPT 201; or STAT 151",
     ]:
         ast = parse_prereq_to_ast(raw)
         assert evaluate_ast(ast, {"STAT 151": "D"})["satisfied"] is False
         assert evaluate_ast(ast, {"STAT 151": "C-"})["satisfied"] is True
+
+    w_semi_mixed = []
+    ast_semi_mixed = parse_prereq_to_ast(
+        "CMPT 101; or CMPT 103 and CMPT 200 or a minimum grade of C- in CMPT 201; or STAT 151",
+        warnings_out=w_semi_mixed,
+    )
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in w_semi_mixed)
+    assert evaluate_ast(ast_semi_mixed, {"CMPT 103": "A", "CMPT 200": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_semi_mixed, {"STAT 151": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_semi_mixed, {"STAT 151": "C-"})["satisfied"] is True
 
     # Negative user-paren check across semicolons
     ast_semi_paren = parse_prereq_to_ast(
@@ -2706,18 +2778,28 @@ def test_recursive_leading_grade_exclusions_cr_downgrade_and_duplicate_at_least_
     assert evaluate_ast(ast_3a_4, {"CMPT 310": "A", "MATH 301": "C-"})["satisfied"] is False
     assert evaluate_ast(ast_3a_4, {"CMPT 305": "A", "MATH 301": "C-"})["satisfied"] is True
 
-    # Must-Fix #3b: parenthesized first child in recursive or_subs/and_subs keeps leading grade
+    # Must-Fix #3b: unparenthesized mixed AND/OR fails closed; parenthesized keeps leading grade
+    w_3b_1 = []
     ast_3b_1 = parse_prereq_to_ast(
         "a 300-level CMPT course or a minimum grade of B in (CMPT 101 or CMPT 103) "
+        "and a 300-level MATH course, not including CMPT 310, and STAT 151",
+        warnings_out=w_3b_1,
+    )
+    assert ast_3b_1["node_type"] == "MANUAL_APPROVAL"
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in w_3b_1)
+    assert evaluate_ast(ast_3b_1, {"CMPT 310": "A"})["satisfied"] is False
+
+    ast_3b_1_paren = parse_prereq_to_ast(
+        "a 300-level CMPT course; or a minimum grade of B in (CMPT 101 or CMPT 103) "
         "and a 300-level MATH course, not including CMPT 310, and STAT 151"
     )
     assert evaluate_ast(
-        ast_3b_1, {"CMPT 101": "B", "MATH 301": "D", "STAT 151": "D"}
+        ast_3b_1_paren, {"CMPT 101": "B", "MATH 301": "D", "STAT 151": "D"}
     )["satisfied"] is False
     assert evaluate_ast(
-        ast_3b_1, {"CMPT 101": "B", "MATH 301": "B", "STAT 151": "B"}
+        ast_3b_1_paren, {"CMPT 101": "B", "MATH 301": "B", "STAT 151": "B"}
     )["satisfied"] is True
-    assert evaluate_ast(ast_3b_1, {"CMPT 310": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_3b_1_paren, {"CMPT 310": "A"})["satisfied"] is False
 
     ast_3b_2 = parse_prereq_to_ast(
         "a 300-level CMPT course; a minimum grade of B in (CMPT 101 and CMPT 103) "
@@ -2727,12 +2809,22 @@ def test_recursive_leading_grade_exclusions_cr_downgrade_and_duplicate_at_least_
     assert evaluate_ast(ast_3b_2, {"CMPT 305": "A", "STAT 151": "B"})["satisfied"] is True
     assert evaluate_ast(ast_3b_2, {"CMPT 310": "A", "STAT 151": "B"})["satisfied"] is False
 
+    w_3b_3 = []
     ast_3b_3 = parse_prereq_to_ast(
         "a 300-level MATH course or a minimum grade of B in (a 300-level CMPT course), "
+        "not including CMPT 310, and STAT 151",
+        warnings_out=w_3b_3,
+    )
+    assert ast_3b_3["node_type"] == "MANUAL_APPROVAL"
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in w_3b_3)
+    assert evaluate_ast(ast_3b_3, {"CMPT 305": "B", "STAT 151": "B"})["satisfied"] is False
+
+    ast_3b_3_paren = parse_prereq_to_ast(
+        "a 300-level MATH course; or a minimum grade of B in (a 300-level CMPT course), "
         "not including CMPT 310, and STAT 151"
     )
-    assert evaluate_ast(ast_3b_3, {"CMPT 305": "B", "STAT 151": "D"})["satisfied"] is False
-    assert evaluate_ast(ast_3b_3, {"CMPT 305": "B", "STAT 151": "B"})["satisfied"] is True
+    assert evaluate_ast(ast_3b_3_paren, {"CMPT 305": "B", "STAT 151": "D"})["satisfied"] is False
+    assert evaluate_ast(ast_3b_3_paren, {"CMPT 305": "B", "STAT 151": "B"})["satisfied"] is True
 
     # Must-Fix #4: active non-D letter grades never downgrade to CR across OR/AND/;/AT_LEAST_N
     for raw, fail_taken, pass_taken in [
@@ -2816,3 +2908,81 @@ def test_stacked_numeric_leading_grades_semi_one_of_and_and_level_credit_chains(
     ast_credit_num = parse_prereq_to_ast("CMPT 200 and 105 credits")
     assert ast_credit_num == logic("AND", course("CMPT 200"), credit_check(105.0, []))
     assert "CMPT 105" not in json.dumps(ast_credit_num)
+
+
+@pytest.mark.parametrize(
+    "raw,adversarial_taken",
+    [
+        # PHYS 252
+        (
+            "A minimum grade of C- in PHYS 126 or PHYS 146, and in EASC 101, and one of MATH 114, MATH 120, or MATH 125.",
+            {"PHYS 126": "A+"},
+        ),
+        # ENGL 496
+        (
+            "A minimum grade of C- in ENGL 267, 391, 392, 393, or 394 and in 9  credits of 200- or 300-level ENGL courses.",
+            {"ENGL 267": "A+"},
+        ),
+        # ACCT 430
+        (
+            "MSYS 200 and minimum grade of C- in ACCT 222 or ACCT 322.",
+            {"ACCT 322": "A+"},
+        ),
+        # BCSC 308
+        (
+            "A minimum grades of C- in BCSC 200 and in BCSC 307 or BCSC 301.",
+            {"BCSC 301": "A+"},
+        ),
+        # SOCI 496
+        (
+            "A minimum grade of C- in SOCI 315 or 215 and consent of the department.",
+            {"SOCI 315": "A+"},
+        ),
+        # PSYC 212
+        (
+            "Minimum grades of C- in PSYC 104, PSYC 105, and in STAT 151 or STAT 161 or equivalent, STAT 161 is strongly recommended.",
+            {"STAT 161": "A+"},
+        ),
+        # MATH 335
+        (
+            "Minimum grades of C- in either MATH 120 or 125 and either MATH 214 and CMPT 101 OR MATH 114 and CMPT 200.",
+            {"MATH 114": "A+", "CMPT 200": "A+"},
+        ),
+        # ECON 389
+        (
+            "A minimum grade of C- in the following: 1) ECON 281 or ECON 282, 2) ECON 289 or both MATH 114 and MATH 120, and 3) STAT 151 or STAT 161.",
+            {"STAT 161": "A+"},
+        ),
+        # PHYS 020 (previously skipped AMBIGUOUS_PRECEDENCE via _has_parseable_rule)
+        (
+            "SCIE 010 or equivalent and MATH 010C or equivalent.",
+            {"SCIE 010": "A+"},
+        ),
+        # PHYS 030
+        (
+            "PHYS 020 or equivalent AND (MATH 020-1 or MATH 020-2 or equivalent).",
+            {"PHYS 020": "A+"},
+        ),
+        # SCIE 201
+        (
+            "Minimum of C- in STAT 151 or STAT 161 and any 100-level science course.",
+            {"STAT 151": "A+"},
+        ),
+        # BICM 450
+        (
+            "A minimum grade of C- in BICM 320, BICM 330, or BICM 340, plus a minimum grade of C- in one additional course from the following list: BICM 310, BICM 320, BICM 330, BIOL 300, BIOL 313, GENE 369, GENE 370.",
+            {"BICM 320": "A+"},
+        ),
+        # Mutated CMPT 272 (bypasses by_raw override)
+        (
+            "A minimum grade of C- in CMPT 102 or CMPT 104 or CMPT 201 and a minimum grade of C- in MATH 115 and C- in MATH 121 or MATH 126.",
+            {"CMPT 102": "A+"},
+        ),
+    ],
+)
+def test_mixed_and_or_corpus_false_satisfies_fail_closed(raw, adversarial_taken):
+    warnings = []
+    ast = parse_prereq_to_ast(raw, warnings_out=warnings)
+    assert ast["node_type"] == "MANUAL_APPROVAL"
+    assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in warnings)
+    assert evaluate_ast(ast, adversarial_taken)["satisfied"] is False
