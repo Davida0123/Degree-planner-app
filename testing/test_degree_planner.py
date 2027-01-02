@@ -233,6 +233,88 @@ class TestScopesCapAwarenessAndConvenience:
         assert by_code["CMPT 250"]["satisfies_requirements"] == []
         assert by_code["CMPT 340"]["satisfies_requirements"] == []
 
+    def test_schedule_catalog_without_labs_fails_closed(self):
+        from degree.catalog import CorpusCatalog
+
+        small_cat = CorpusCatalog.from_catalog(
+            {
+                "CMPT 200": {"Prerequisites": "N/A", "Credits": "3", "Schedule": "(3-0-0)"},
+                "ENGL 102": {"Prerequisites": "N/A", "Credits": "3", "Schedule": "(3-0-0)"},
+                "PHIL 100": {"Prerequisites": "N/A", "Credits": "3", "Schedule": "(3-0-0)"},
+            }
+        )
+        report = DegreePlanner(catalog=small_cat).evaluate(
+            {"CMPT 200": "A", "ENGL 102": "A", "PHIL 100": "A"}
+        )
+        reqs = {r["id"]: r for r in report["requirements"]}
+        assert reqs["breadth_bio_easc"]["satisfied"] is False
+        assert reqs["breadth_bio_easc"]["matched_courses"] == []
+        assert reqs["breadth_chem_phys"]["satisfied"] is False
+        assert reqs["breadth_chem_phys"]["matched_courses"] == []
+
+    def test_planner_propagates_catalog_credits(self):
+        from degree.catalog import CorpusCatalog
+
+        cat = CorpusCatalog.from_catalog(
+            {"CMPT 496": {"Prerequisites": "N/A", "Credits": "6", "Schedule": "(0-0-6)"}}
+        )
+        assert cat.get_credits("CMPT 496") == 6.0
+        report = DegreePlanner(catalog=cat).evaluate({"CMPT 496": "A"})
+        assert report["credits"]["applicable"] == 6.0
+
+    def test_exact_cap_and_subset_cap_advancement(self):
+        planner = DegreePlanner(stream="general")
+
+        # S3a: 16 junior non-CMPT + CMPT 101 + 19 senior CMPT (raw major_earned=60,
+        # but CMPT 101 is dropped by the junior cap so applicable=105 and CMPT 340
+        # increases applicable to 108!)
+        junior_non_cmpt_16 = [
+            "MATH 114", "MATH 120", "STAT 151", "BIOL 107", "BIOL 108",
+            "EASC 101", "CHEM 101", "PHYS 124", "ENGL 102", "ENGL 103",
+            "PSYC 104", "PSYC 105", "PHIL 100", "PHIL 103", "HIST 100",
+            "SOCI 100",
+        ]
+        senior_cmpt_19 = [
+            "CMPT 200", "CMPT 201", "CMPT 204", "CMPT 220", "CMPT 229",
+            "CMPT 230", "CMPT 250", "CMPT 272", "CMPT 280", "CMPT 291",
+            "CMPT 304", "CMPT 305", "CMPT 306", "CMPT 310", "CMPT 311",
+            "CMPT 312", "CMPT 315", "CMPT 330", "CMPT 395",
+        ]
+        taken_cap = {c: "A" for c in junior_non_cmpt_16 + ["CMPT 101"] + senior_cmpt_19}
+        major_next = planner.eligible_next(taken_cap, scope="major")
+        by_code = {
+            r["course_code"]: r
+            for bucket in ("eligible", "check_manually", "ineligible")
+            for r in major_next[bucket]
+        }
+        assert "total_degree_credits" in by_code["CMPT 340"]["satisfies_requirements"]
+
+        # S3b: independent study subset cap exhausted (9.0 / 9.0) excludes CMPT 498 from
+        # major_total_cmpt and major_senior_cmpt, while still keeping major_upper_cmpt / major_400_cmpt
+        sub_taken = {"CMPT 398": "A", "CMPT 496": "A"}
+        sub_credits = {"CMPT 398": 5.0, "CMPT 496": 4.0}
+        sub_rep = planner.evaluate(sub_taken, course_credits=sub_credits, next_scope="major")
+        rem_by_id = {r["id"]: r for r in sub_rep["remaining"]}
+        assert "CMPT 498" not in rem_by_id["major_total_cmpt"]["candidate_courses"]
+        assert "CMPT 498" not in rem_by_id["major_senior_cmpt"]["candidate_courses"]
+        assert "CMPT 498" in rem_by_id["major_upper_cmpt"]["candidate_courses"]
+        assert "CMPT 498" in rem_by_id["major_400_cmpt"]["candidate_courses"]
+
+    def test_evaluate_calls_evaluate_degree_once(self, monkeypatch):
+        import degree.planner as planner_mod
+
+        calls = 0
+        orig = planner_mod.evaluate_degree
+
+        def _spy(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return orig(*args, **kwargs)
+
+        monkeypatch.setattr(planner_mod, "evaluate_degree", _spy)
+        DegreePlanner(stream="general").evaluate(DAVID_LIKE_TRANSCRIPT)
+        assert calls == 1
+
     def test_scope_all_major_degree_and_invalid(self):
         planner = DegreePlanner(stream="general")
         all_next = planner.eligible_next({}, scope="all")

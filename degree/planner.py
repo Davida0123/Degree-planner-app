@@ -6,18 +6,21 @@ from typing import Iterable
 
 from degree.catalog import (
     CorpusCatalog,
+    _validate_credit_value,
     is_preparatory_course,
     load_corpus_catalog,
     normalize_course_code,
-    parse_course_code,
+    normalize_transcript,
 )
 from degree.model import (
     DegreeSpec,
+    _credit_for_course,
     _is_junior_course,
     _is_major_course,
     _is_science_course,
     evaluate_degree,
     rule_matches_course,
+    solve_degree_caps,
 )
 from degree.programs import get_bsc_cs_degree
 
@@ -65,21 +68,83 @@ def _build_requirement_match_index(
     return disjoint_excluded, remaining_ids, blocked
 
 
+def _build_cap_probe(
+    spec: DegreeSpec,
+    report: dict,
+    taken_norm: dict[str, str],
+    remaining_ids: set[str],
+    eff_credits: dict[str, float],
+    *,
+    include_in_progress_credits: bool,
+    default_credits: float = 3.0,
+):
+    active_codes = list(report["taken"]["completed"])
+    if include_in_progress_credits:
+        active_codes.extend(report["taken"]["in_progress"])
+
+    base_tuples: list[tuple[float, bool, bool, bool, bool]] = []
+    for code in active_codes:
+        grade = taken_norm.get(code)
+        cr = _credit_for_course(code, eff_credits, default_credits)
+        base_tuples.append(
+            (
+                cr,
+                _is_junior_course(code),
+                _is_major_course(spec, code),
+                grade == "TR",
+                _is_science_course(spec, code),
+            )
+        )
+
+    current_applicable = float(report["credits"]["applicable"])
+    current_sci = float(report["credits"]["science_earned"])
+    want_sci = "science_credits" in remaining_ids
+    want_total = "total_degree_credits" in remaining_ids
+    cache: dict[tuple[float, bool, bool, bool], tuple[bool, bool]] = {}
+
+    def _probe(cr: float, is_j: bool, is_m: bool, is_s: bool) -> tuple[bool, bool]:
+        if not (want_sci and is_s) and not want_total:
+            return False, False
+        key = (cr, is_j, is_m, is_s)
+        if key not in cache:
+            new_unc, new_sci, new_joint = solve_degree_caps(
+                [*base_tuples, (cr, is_j, is_m, False, is_s)],
+                max_junior=spec.max_junior_credits,
+                max_major=spec.max_major_credits,
+                max_transfer=spec.max_transfer_credits,
+                min_science=spec.min_science_credits,
+            )
+            new_eff = (
+                new_joint
+                if (new_sci + 1e-9 >= spec.min_science_credits and new_joint is not None)
+                else new_unc
+            )
+            adv_sci = want_sci and is_s and (new_sci > current_sci + 1e-9)
+            adv_tot = want_total and (new_eff > current_applicable + 1e-9)
+            cache[key] = (adv_sci, adv_tot)
+        return cache[key]
+
+    return _probe
+
+
 def _requirements_advanced_by_course(
     code: str,
     spec: DegreeSpec,
-    report: dict,
+    req_by_id: dict[str, dict],
     remaining_ids: set[str],
     disjoint_excluded: dict[str, set[str]],
     blocked: set[str],
+    eff_credits: dict[str, float],
+    cap_probe,
+    *,
+    default_credits: float = 3.0,
 ) -> list[str]:
     if is_preparatory_course(code) or code in blocked:
         return []
     is_j = _is_junior_course(code)
     is_m = _is_major_course(spec, code)
-    jr_rem = report["credits"]["junior_remaining_cap"]
-    mj_rem = report["credits"]["major_remaining_cap"]
-    can_add_degree_credit = not ((is_j and jr_rem <= 0) or (is_m and mj_rem <= 0))
+    is_s = _is_science_course(spec, code)
+    cr = _credit_for_course(code, eff_credits, default_credits)
 
     hits: list[str] = []
     for rule in spec.rules:
@@ -87,12 +152,21 @@ def _requirements_advanced_by_course(
             continue
         if code in disjoint_excluded.get(rule.id, set()):
             continue
+        if (
+            rule.capped_course_subset
+            and rule.capped_subset_max_credits is not None
+            and code in rule.capped_course_subset
+        ):
+            sub_rem = req_by_id[rule.id].get("capped_subset_remaining")
+            if sub_rem is not None and sub_rem <= 1e-9:
+                continue
         if rule_matches_course(rule, code):
             hits.append(rule.id)
 
-    if "science_credits" in remaining_ids and _is_science_course(spec, code) and can_add_degree_credit:
+    adv_sci, adv_tot = cap_probe(cr, is_j, is_m, is_s)
+    if adv_sci:
         hits.append("science_credits")
-    if "total_degree_credits" in remaining_ids and can_add_degree_credit:
+    if adv_tot:
         hits.append("total_degree_credits")
 
     return hits
@@ -117,6 +191,14 @@ class DegreePlanner:
         )
         self.strict_catalog = strict_catalog
 
+    def _effective_credits(self, course_credits: dict[str, float] | None) -> dict[str, float]:
+        merged = dict(self.catalog.course_credits)
+        if course_credits:
+            for raw_code, cr in course_credits.items():
+                code = normalize_course_code(raw_code)
+                merged[code] = _validate_credit_value(cr, f"Credits for {code}")
+        return merged
+
     def can_take(
         self,
         course_code: str,
@@ -126,51 +208,37 @@ class DegreePlanner:
         course_credits: dict[str, float] | None = None,
     ) -> dict:
         """Evaluate whether a student can take `course_code` from corpus ASTs."""
+        eff_credits = self._effective_credits(course_credits)
         return self.catalog.can_take(
             course_code,
             taken,
             allow_in_progress=allow_in_progress,
-            course_credits=course_credits,
+            course_credits=eff_credits,
             strict_catalog=self.strict_catalog,
         )
 
-    def eligible_next(
+    def _compute_advances_map(
         self,
-        taken: dict[str, str] | None,
+        report: dict,
+        taken_norm: dict[str, str],
+        eff_credits: dict[str, float],
         *,
-        scope: str = "degree",
-        departments: Iterable[str] | None = None,
-        allow_in_progress: bool = False,
-        include_in_progress_credits: bool = False,
-        exclude_taken: bool = True,
-        exclude_in_progress: bool = True,
-        course_credits: dict[str, float] | None = None,
-    ) -> dict:
-        """Return eligible, check_manually, and ineligible next courses annotated by degree fit."""
-        if scope not in VALID_SCOPES:
-            raise ValueError(
-                f"Unknown scope: {scope!r}. Expected one of {VALID_SCOPES}."
-            )
-
-        report = evaluate_degree(
-            self.spec,
-            taken,
-            known_courses=self.catalog.known_courses if self.strict_catalog else None,
-            course_credits=course_credits,
-            include_in_progress=include_in_progress_credits,
-        )
+        include_in_progress_credits: bool,
+    ) -> tuple[dict[str, list[str]], set[str]]:
         disjoint_excluded, remaining_ids, blocked = _build_requirement_match_index(
             self.spec,
             report,
             include_in_progress_credits=include_in_progress_credits,
         )
-
-        dept_filter = (
-            {d.strip().upper() for d in departments if d and d.strip()}
-            if departments is not None
-            else None
+        req_by_id = {r["id"]: r for r in report["requirements"]}
+        cap_probe = _build_cap_probe(
+            self.spec,
+            report,
+            taken_norm,
+            remaining_ids,
+            eff_credits,
+            include_in_progress_credits=include_in_progress_credits,
         )
-
         advances_map: dict[str, list[str]] = {}
         for code in sorted(self.catalog.known_courses):
             if is_preparatory_course(code):
@@ -178,25 +246,31 @@ class DegreePlanner:
             advances_map[code] = _requirements_advanced_by_course(
                 code,
                 self.spec,
-                report,
+                req_by_id,
                 remaining_ids,
                 disjoint_excluded,
                 blocked,
+                eff_credits,
+                cap_probe,
             )
+        return advances_map, remaining_ids
 
+    def _eligible_next_from_report(
+        self,
+        taken_norm: dict[str, str],
+        report: dict,
+        advances_map: dict[str, list[str]],
+        remaining_ids: set[str],
+        eff_credits: dict[str, float],
+        *,
+        scope: str,
+        departments: Iterable[str] | None,
+        allow_in_progress: bool,
+        exclude_taken: bool,
+        exclude_in_progress: bool,
+    ) -> dict:
         if scope == "all":
-            candidates = [
-                code
-                for code in sorted(self.catalog.known_courses)
-                if not is_preparatory_course(code)
-                and (
-                    dept_filter is None
-                    or (
-                        (parsed := parse_course_code(code)) is not None
-                        and parsed[0] in dept_filter
-                    )
-                )
-            ]
+            candidates: list[str] | None = None
         elif scope == "major":
             major_set: set[str] = set()
             for code in self.catalog.known_courses:
@@ -205,7 +279,7 @@ class DegreePlanner:
                 if _is_major_course(self.spec, code):
                     major_set.add(code)
             for rule in self.spec.rules:
-                if rule.group in {"major_core", "supporting", "major_stream"} and rule.allowed_courses:
+                if rule.group in {"major_core", "supporting", "major_stream"} and rule.allowed_courses is not None:
                     for code in rule.allowed_courses:
                         norm = normalize_course_code(code)
                         if norm in self.catalog.known_courses and not is_preparatory_course(norm):
@@ -230,22 +304,15 @@ class DegreePlanner:
             else:
                 candidates = []
 
-        if dept_filter is not None and scope != "all":
-            candidates = [
-                code
-                for code in candidates
-                if (parsed := parse_course_code(code)) is not None
-                and parsed[0] in dept_filter
-            ]
-
         result = self.catalog.eligible_next(
-            taken,
+            taken_norm,
             candidates=candidates,
+            departments=departments,
             exclude_taken=exclude_taken,
             exclude_in_progress=exclude_in_progress,
             exclude_preparatory=True,
             allow_in_progress=allow_in_progress,
-            course_credits=course_credits,
+            course_credits=eff_credits,
             strict_catalog=self.strict_catalog,
         )
 
@@ -257,6 +324,52 @@ class DegreePlanner:
 
         return result
 
+    def eligible_next(
+        self,
+        taken: dict[str, str] | None,
+        *,
+        scope: str = "degree",
+        departments: Iterable[str] | None = None,
+        allow_in_progress: bool = False,
+        include_in_progress_credits: bool = False,
+        exclude_taken: bool = True,
+        exclude_in_progress: bool = True,
+        course_credits: dict[str, float] | None = None,
+    ) -> dict:
+        """Return eligible, check_manually, and ineligible next courses annotated by degree fit."""
+        if scope not in VALID_SCOPES:
+            raise ValueError(
+                f"Unknown scope: {scope!r}. Expected one of {VALID_SCOPES}."
+            )
+
+        taken_norm = normalize_transcript(taken)
+        eff_credits = self._effective_credits(course_credits)
+        report = evaluate_degree(
+            self.spec,
+            taken_norm,
+            known_courses=self.catalog.known_courses if self.strict_catalog else None,
+            course_credits=eff_credits,
+            include_in_progress=include_in_progress_credits,
+        )
+        advances_map, remaining_ids = self._compute_advances_map(
+            report,
+            taken_norm,
+            eff_credits,
+            include_in_progress_credits=include_in_progress_credits,
+        )
+        return self._eligible_next_from_report(
+            taken_norm,
+            report,
+            advances_map,
+            remaining_ids,
+            eff_credits,
+            scope=scope,
+            departments=departments,
+            allow_in_progress=allow_in_progress,
+            exclude_taken=exclude_taken,
+            exclude_in_progress=exclude_in_progress,
+        )
+
     def evaluate(
         self,
         taken: dict[str, str] | None,
@@ -267,16 +380,24 @@ class DegreePlanner:
         course_credits: dict[str, float] | None = None,
     ) -> dict:
         """Compute full degree progress report enriched with candidate and next courses."""
+        if next_scope not in VALID_SCOPES:
+            raise ValueError(
+                f"Unknown scope: {next_scope!r}. Expected one of {VALID_SCOPES}."
+            )
+
+        taken_norm = normalize_transcript(taken)
+        eff_credits = self._effective_credits(course_credits)
         report = evaluate_degree(
             self.spec,
-            taken,
+            taken_norm,
             known_courses=self.catalog.known_courses if self.strict_catalog else None,
-            course_credits=course_credits,
+            course_credits=eff_credits,
             include_in_progress=include_in_progress_credits,
         )
-        disjoint_excluded, remaining_ids, blocked = _build_requirement_match_index(
-            self.spec,
+        advances_map, remaining_ids = self._compute_advances_map(
             report,
+            taken_norm,
+            eff_credits,
             include_in_progress_credits=include_in_progress_credits,
         )
 
@@ -284,17 +405,9 @@ class DegreePlanner:
             report["taken"]["in_progress"]
         )
         candidates_by_req: dict[str, list[str]] = {rid: [] for rid in remaining_ids}
-        for code in sorted(self.catalog.known_courses):
-            if is_preparatory_course(code) or code in completed_or_ip:
+        for code, hits in sorted(advances_map.items()):
+            if code in completed_or_ip:
                 continue
-            hits = _requirements_advanced_by_course(
-                code,
-                self.spec,
-                report,
-                remaining_ids,
-                disjoint_excluded,
-                blocked,
-            )
             for rid in hits:
                 candidates_by_req[rid].append(code)
 
@@ -315,12 +428,17 @@ class DegreePlanner:
         report["requirements"] = enriched_requirements
         report["satisfied"] = enriched_satisfied
         report["remaining"] = enriched_remaining
-        report["next_courses"] = self.eligible_next(
-            taken,
+        report["next_courses"] = self._eligible_next_from_report(
+            taken_norm,
+            report,
+            advances_map,
+            remaining_ids,
+            eff_credits,
             scope=next_scope,
+            departments=None,
             allow_in_progress=allow_in_progress,
-            include_in_progress_credits=include_in_progress_credits,
-            course_credits=course_credits,
+            exclude_taken=True,
+            exclude_in_progress=True,
         )
         return report
 
