@@ -1,0 +1,352 @@
+"""Tests for degree.catalog corpus-backed AST index and eligibility engine."""
+
+from __future__ import annotations
+
+import pytest
+
+from degree.catalog import (
+    DISPLAY_STATUS_MAP,
+    STATUS_CHECK_MANUALLY,
+    STATUS_ELIGIBLE,
+    STATUS_INELIGIBLE,
+    STATUS_UNKNOWN,
+    CorpusCatalog,
+    collect_manual_texts,
+    is_preparatory_course,
+    load_corpus_catalog,
+    normalize_course_code,
+    normalize_grade,
+    normalize_transcript,
+    parse_course_code,
+)
+from ingest.corpus_audit import DEFAULT_CORPUS_PATH, load_corpus
+from ingest.prereq_parser import evaluate_ast
+
+
+def _has_manual(node: dict | None) -> bool:
+    if not node:
+        return False
+    if node.get("node_type") == "MANUAL_APPROVAL":
+        return True
+    return any(_has_manual(child) for child in node.get("children", []))
+
+
+class TestNormalizationAndHelpers:
+    def test_normalize_course_code_and_grade(self):
+        assert normalize_course_code("  cmpt   200 ") == "CMPT 200"
+        assert normalize_grade(" c\u2013 ") == "C-"
+        assert normalize_grade("B\u2212") == "B-"
+
+    def test_parse_course_code_and_preparatory(self):
+        assert parse_course_code("CMPT 200") == ("CMPT", 200, False)
+        assert parse_course_code("MATH 030-1") == ("MATH", 30, True)
+        assert parse_course_code("BIOL 030") == ("BIOL", 30, True)
+        assert parse_course_code("HLST 0106") == ("HLST", 106, True)
+        assert parse_course_code("ANTH 499A") == ("ANTH", 499, False)
+        assert parse_course_code("NOT A CODE") is None
+        assert is_preparatory_course("MATH 030-1") is True
+        assert is_preparatory_course("CMPT 101") is False
+
+    def test_normalize_transcript_collapses_identical_duplicates(self):
+        taken = {"cmpt 101": "a", "CMPT  101": "A"}
+        assert normalize_transcript(taken) == {"CMPT 101": "A"}
+
+    def test_normalize_transcript_rejects_conflicting_duplicates(self):
+        with pytest.raises(ValueError, match="Conflicting grades"):
+            normalize_transcript({"cmpt 101": "A", "CMPT  101": "B"})
+
+
+class TestCorpusLoadingAndCaching:
+    def test_loads_frozen_corpus_without_local_catalog(self):
+        catalog = load_corpus_catalog()
+        assert len(catalog.known_courses) == 2195
+        assert catalog.get_raw_prereq("CMPT 101") == "N/A"
+        assert catalog.get_ast("CMPT 101") == {"node_type": "NONE"}
+        assert catalog.get_credits("BIOL 030") == 0.0
+        assert catalog.get_credits("ANTH 396") == 6.0
+        assert catalog.get_credits("CMPT 200") == 3.0
+
+    def test_cached_catalog_returns_deep_copied_asts(self):
+        cat_a = load_corpus_catalog()
+        cat_b = load_corpus_catalog()
+        assert cat_a is cat_b
+
+        ast = cat_a.get_ast("CMPT 200")
+        assert ast is not None
+        ast["min_grade"] = "A+"
+        ast_fresh = cat_b.get_ast("CMPT 200")
+        assert ast_fresh is not None
+        assert ast_fresh["min_grade"] == "C-"
+
+        res = cat_a.can_take("CMPT 200", {"CMPT 103": "C-"})
+        res["ast"]["min_grade"] = "A+"
+        assert cat_b.get_ast("CMPT 200")["min_grade"] == "C-"
+
+    def test_from_catalog_extracts_credits_and_lab_flags(self):
+        custom = {
+            "BIOL 107": {
+                "Prerequisites": "N/A",
+                "Credits": "3",
+                "Schedule": "(3-3-0)",
+            },
+            "BIOL 101": {
+                "Prerequisites": "N/A",
+                "Credits": "3",
+                "Schedule": "(3-0-0)",
+            },
+            "ANTH 396": {
+                "Prerequisites": "N/A",
+                "Credits": "6",
+                "Schedule": "(0-6-0)",
+            },
+            "BIOL 030": {
+                "Prerequisites": "N/A",
+                "Credits": "5",
+                "Schedule": "(5-0-0)",
+            },
+        }
+        cat = CorpusCatalog.from_catalog(custom)
+        assert cat.get_credits("BIOL 107") == 3.0
+        assert cat.get_credits("ANTH 396") == 6.0
+        assert cat.get_credits("BIOL 030") == 0.0
+        assert cat.lab_courses == frozenset({"BIOL 107", "ANTH 396"})
+
+
+class TestCanTakeManualAndFailClosed:
+    def test_unknown_course_fails_closed(self):
+        cat = load_corpus_catalog()
+        res = cat.can_take("FAKE 999", {"CMPT 101": "A"})
+        assert res["status"] == STATUS_UNKNOWN
+        assert res["display_status"] == DISPLAY_STATUS_MAP[STATUS_UNKNOWN]
+        assert res["eligible"] is False
+        assert res["check_manually"] is True
+        assert res["known_in_catalog"] is False
+        assert res["manual_only_blocker"] is False
+        assert res["ast"] is None
+        assert res["raw_prerequisites"] is None
+
+    def test_pure_manual_approval_never_eligible(self):
+        cat = load_corpus_catalog()
+        all_ap = {c: "A+" for c in cat.known_courses if c not in {"CMPT 399", "CMPT 499"}}
+        for code in ("CMPT 399", "CMPT 499"):
+            res = cat.can_take(code, all_ap)
+            assert res["status"] == STATUS_CHECK_MANUALLY
+            assert res["display_status"] == "check manually"
+            assert res["eligible"] is False
+            assert res["check_manually"] is True
+            assert res["manual_only_blocker"] is True
+            assert res["manual_requirements"] == ["Consent of the department."]
+
+    def test_and_with_manual_approval_surfaces_check_manually(self):
+        cat = load_corpus_catalog()
+        # Without CMPT 395
+        res_missing = cat.can_take("CMPT 496", {"CMPT 201": "A"})
+        assert res_missing["status"] == STATUS_CHECK_MANUALLY
+        assert res_missing["display_status"] == "check manually"
+        assert res_missing["eligible"] is False
+        assert res_missing["check_manually"] is True
+        assert res_missing["manual_only_blocker"] is False
+        assert any("CMPT 395" in m for m in res_missing["missing"])
+        assert "consent of the department." in res_missing["manual_requirements"]
+
+        # With CMPT 395 satisfied: still NEVER eligible!
+        res_met = cat.can_take("CMPT 496", {"CMPT 395": "A-"})
+        assert res_met["status"] == STATUS_CHECK_MANUALLY
+        assert res_met["display_status"] == "check manually"
+        assert res_met["eligible"] is False
+        assert res_met["check_manually"] is True
+        assert res_met["manual_only_blocker"] is True
+        assert "consent of the department." in res_met["manual_requirements"]
+
+        # Same check for CMPT 497
+        res_497 = cat.can_take("CMPT 497", {"CMPT 395": "A"})
+        assert res_497["status"] == STATUS_CHECK_MANUALLY
+        assert res_497["eligible"] is False
+        assert res_497["manual_only_blocker"] is True
+
+    def test_partial_manual_parser_and_courses_fail_closed(self):
+        cat = load_corpus_catalog()
+        for code in ("HIST 308", "PSYC 301"):
+            res = cat.can_take(code, {})
+            assert res["status"] == STATUS_CHECK_MANUALLY
+            assert res["display_status"] == "check manually"
+            assert res["eligible"] is False
+            assert res["check_manually"] is True
+            assert len(res["manual_requirements"]) >= 1
+
+    def test_or_with_manual_approval_allows_satisfied_structured_branch(self):
+        cat = load_corpus_catalog()
+        # Without structured branch -> check manually
+        assert cat.can_take("CMPT 103", {})["status"] == STATUS_CHECK_MANUALLY
+        assert cat.can_take("CMPT 103", {})["eligible"] is False
+        assert cat.can_take("CMPT 103", {})["manual_only_blocker"] is True
+
+        assert cat.can_take("CMPT 310", {})["status"] == STATUS_CHECK_MANUALLY
+        assert cat.can_take("CMPT 310", {})["eligible"] is False
+        assert cat.can_take("CMPT 310", {})["manual_only_blocker"] is True
+
+        # With structured branch -> eligible
+        res_103 = cat.can_take("CMPT 103", {"CMPT 101": "C-"})
+        assert res_103["status"] == STATUS_ELIGIBLE
+        assert res_103["eligible"] is True
+        assert res_103["check_manually"] is False
+        assert res_103["manual_requirements"] == []
+
+        res_310 = cat.can_take("CMPT 310", {"CMPT 200": "C-"})
+        assert res_310["status"] == STATUS_ELIGIBLE
+        assert res_310["eligible"] is True
+        assert res_310["check_manually"] is False
+        assert res_310["manual_requirements"] == []
+
+    def test_corpus_wide_manual_approval_safety_gate(self):
+        cat = load_corpus_catalog()
+        manual_courses = [
+            code
+            for code in sorted(cat.known_courses)
+            if _has_manual(cat.get_ast(code))
+        ]
+        assert len(manual_courses) == 403
+
+        all_ap_base = {code: "A+" for code in cat.known_courses}
+        for code in manual_courses:
+            ast = cat.get_ast(code)
+            assert ast is not None
+            manual_texts = collect_manual_texts(ast)
+            assert manual_texts, f"Expected non-empty manual text for {code}"
+
+            for label, transcript in (("empty", {}), ("all_ap", {k: v for k, v in all_ap_base.items() if k != code})):
+                eval_res = evaluate_ast(ast, transcript)
+                res = cat.can_take(code, transcript)
+
+                if not eval_res["satisfied"]:
+                    assert res["eligible"] is False, f"{code} ({label}) falsely eligible"
+                    assert res["status"] == STATUS_CHECK_MANUALLY, f"{code} ({label}) wrong status {res['status']}"
+                    assert res["display_status"] == "check manually"
+                    assert res["manual_requirements"] == manual_texts
+                else:
+                    assert res["status"] == STATUS_ELIGIBLE
+
+                # Pure MANUAL_APPROVAL or AND(..., MANUAL_APPROVAL) must NEVER be eligible
+                if ast.get("node_type") == "MANUAL_APPROVAL":
+                    assert res["eligible"] is False, f"Pure manual {code} ({label}) was eligible"
+                    assert res["status"] == STATUS_CHECK_MANUALLY
+                elif ast.get("node_type") == "AND" and any(
+                    c.get("node_type") == "MANUAL_APPROVAL" for c in ast.get("children", [])
+                ):
+                    assert res["eligible"] is False, f"AND+manual {code} ({label}) was eligible"
+                    assert res["status"] == STATUS_CHECK_MANUALLY
+
+
+class TestGradesStrictCatalogAndPreparatory:
+    def test_grade_boundaries_and_non_letter_grades(self):
+        cat = load_corpus_catalog()
+        assert cat.can_take("CMPT 200", {"CMPT 103": "D"})["status"] == STATUS_INELIGIBLE
+        assert cat.can_take("CMPT 200", {"CMPT 103": "C-"})["status"] == STATUS_ELIGIBLE
+        assert cat.can_take("CMPT 200", {"CMPT 103": "C\u2013"})["status"] == STATUS_ELIGIBLE
+
+        # CR/TR satisfy C- but fail C (CMPT 464 requires C in CMPT 201 and C- in CMPT 395)
+        assert cat.can_take("CMPT 200", {"CMPT 103": "CR"})["eligible"] is True
+        assert cat.can_take("CMPT 200", {"CMPT 103": "TR"})["eligible"] is True
+        assert cat.can_take("CMPT 464", {"CMPT 395": "CR", "CMPT 201": "CR"})["eligible"] is False
+        assert cat.can_take("CMPT 464", {"CMPT 395": "CR", "CMPT 201": "TR"})["eligible"] is False
+        assert cat.can_take("CMPT 464", {"CMPT 395": "CR", "CMPT 201": "C"})["eligible"] is True
+
+        for bad_grade in ("F", "W", "NC", "NCR", "AU", "AW", "IN", "D-", "PASS"):
+            res = cat.can_take("CMPT 200", {"CMPT 103": bad_grade})
+            assert res["eligible"] is False, f"{bad_grade} should not satisfy CMPT 200"
+            assert res["status"] == STATUS_INELIGIBLE
+
+    def test_in_progress_strict_vs_conditional(self):
+        cat = load_corpus_catalog()
+        strict = cat.can_take("CMPT 200", {"CMPT 103": "IP"}, allow_in_progress=False)
+        assert strict["eligible"] is False
+        assert strict["status"] == STATUS_INELIGIBLE
+        assert strict["conditional"] is False
+        assert strict["in_progress"] == ["CMPT 103"]
+
+        cond = cat.can_take("CMPT 200", {"CMPT 103": "IP"}, allow_in_progress=True)
+        assert cond["eligible"] is True
+        assert cond["status"] == STATUS_ELIGIBLE
+        assert cond["conditional"] is True
+        assert cond["in_progress"] == ["CMPT 103"]
+
+    def test_strict_catalog_blocks_unknown_wildcards_but_allows_legacy_course_checks(self):
+        cat = load_corpus_catalog()
+        # Unknown 200-level course must NOT satisfy CMPT 311's LEVEL_CHECK
+        assert cat.can_take("CMPT 311", {"FAKE 201": "A"}, strict_catalog=True)["eligible"] is False
+        # Real 200-level course satisfies CMPT 311
+        assert cat.can_take("CMPT 311", {"CMPT 200": "C-"}, strict_catalog=True)["eligible"] is True
+        # Legacy ENCP 100 in CMPT 103's explicit COURSE_CHECK still satisfies it
+        assert cat.can_take("CMPT 103", {"ENCP 100": "B"}, strict_catalog=True)["eligible"] is True
+        # Unknown course must NOT count toward CREDIT_CHECK (e.g. AGAD 229 requires 30 credits)
+        fake_30 = {f"FAKE {101 + i}": "A" for i in range(10)}
+        assert cat.can_take("AGAD 229", fake_30, strict_catalog=True)["manual_only_blocker"] is False
+        # Preparatory 000-level course earns 0.0 credits in CREDIT_CHECK
+        prep_courses = {c: "A" for c in sorted(cat.known_courses) if is_preparatory_course(c)}
+        assert len(prep_courses) >= 10
+        assert cat.can_take("AGAD 229", prep_courses, strict_catalog=True)["manual_only_blocker"] is False
+        # Preparatory course still satisfies its explicit COURSE_CHECK (BIOL 030 requires BIOL 020)
+        assert cat.can_take("BIOL 030", {"BIOL 020": "C"}, strict_catalog=True)["eligible"] is True
+
+
+class TestEligibleNext:
+    def test_eligible_next_partitions_and_excludes_completed_ip_and_prep(self):
+        cat = load_corpus_catalog()
+        taken = {
+            "CMPT 101": "A",
+            "CMPT 103": "A-",
+            "CMPT 200": "IP",
+            "CMPT 250": "W",  # Withdrawn: must remain eligible for retake
+        }
+        result = cat.eligible_next(taken, departments={"CMPT"})
+
+        elig_codes = [r["course_code"] for r in result["eligible"]]
+        manual_codes = [r["course_code"] for r in result["check_manually"]]
+        inelig_codes = [r["course_code"] for r in result["ineligible"]]
+
+        # Completed and IP excluded
+        assert "CMPT 101" in result["excluded_completed"]
+        assert "CMPT 103" in result["excluded_completed"]
+        assert "CMPT 200" in result["excluded_in_progress"]
+        for bucket in (elig_codes, manual_codes, inelig_codes):
+            assert "CMPT 101" not in bucket
+            assert "CMPT 103" not in bucket
+            assert "CMPT 200" not in bucket
+
+        # Failed/withdrawn remains evaluable (CMPT 250 is eligible via CMPT 101)
+        assert "CMPT 250" in elig_codes
+        assert "CMPT 399" in manual_codes
+        assert "CMPT 496" in manual_codes
+        assert "CMPT 399" not in elig_codes
+        assert "CMPT 496" not in elig_codes
+
+        # Disjoint and sorted
+        assert elig_codes == sorted(elig_codes)
+        assert manual_codes == sorted(manual_codes)
+        assert inelig_codes == sorted(inelig_codes)
+        assert set(elig_codes).isdisjoint(manual_codes)
+        assert set(elig_codes).isdisjoint(inelig_codes)
+        assert set(manual_codes).isdisjoint(inelig_codes)
+
+        # Counts match list lengths and status matches can_take 1-to-1
+        assert result["counts"] == {
+            "eligible": len(elig_codes),
+            "check_manually": len(manual_codes),
+            "ineligible": len(inelig_codes),
+            "total_evaluated": len(elig_codes) + len(manual_codes) + len(inelig_codes),
+        }
+        for row in result["eligible"]:
+            assert row["status"] == cat.can_take(row["course_code"], taken)["status"] == STATUS_ELIGIBLE
+        for row in result["check_manually"]:
+            assert row["status"] == cat.can_take(row["course_code"], taken)["status"]
+
+        # Preparatory courses excluded by default across whole catalog
+        all_next = cat.eligible_next({})
+        all_codes = {
+            r["course_code"]
+            for bucket in ("eligible", "check_manually", "ineligible")
+            for r in all_next[bucket]
+        }
+        assert not any(is_preparatory_course(code) for code in all_codes)
+        # Ensure corpus path constant matches fixture
+        assert load_corpus(DEFAULT_CORPUS_PATH)["stats"]["total_courses"] == 2195
