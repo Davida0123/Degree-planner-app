@@ -355,8 +355,8 @@ def test_committed_audit_matches_live_parser_without_catalog_file(
     assert ds["total"] == 1229
     assert ds["structured"] == 894
     assert ds["manual_approval"] == 335
-    assert ds["manual_full"] == 169
-    assert ds["manual_partial"] == 166
+    assert ds["manual_full"] == 172
+    assert ds["manual_partial"] == 163
     assert ds["manual_approval_nodes"] == 392
     assert ds["pct_structured"] == 72.74
     assert ds["pct_manual_approval"] == 27.26

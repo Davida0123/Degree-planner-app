@@ -3045,3 +3045,68 @@ def test_serial_or_preserves_valid_course_and_grade_tails():
         course("CLAS 271", "C-"),
         logic("AND", course("CLAS 280", "C-"), manual("permission of instructor.")),
     )
+
+
+@pytest.mark.parametrize(
+    "raw,adversarial_taken",
+    [
+        # BIOL 315
+        (
+            "Minimum grades of C- in two 200-level or higher Biological Sciences courses (BICM, BIOL, BOTN, GENE, or ZOOL), of which one must be BIOL 207 or BIOL 208.",
+            {"BIOL 208": "A+"},
+        ),
+        # HIST 476
+        (
+            "Minimum grades of C- in 9 credits of 200- or 300-level HIST, including at least 3 credits from HIST 204, HIST 205, HIST 304, or HIST 308.",
+            {"HIST 205": "A+"},
+        ),
+        # HIST 411
+        (
+            "Minimum grades of C- in 9 credits of 200- or 300-level HIST, including at least 3 credits from HIST 206, HIST 211, or HIST 311.",
+            {"HIST 211": "A+"},
+        ),
+        # Mutated CMPT 310 prose ending in a course code followed by bare OR branch
+        (
+            "A minimum grade of C- in CMPT 200, or a current student in the Cybersecurity Studies Minor who completed CYCS 200 or CYCS 201.",
+            {"CYCS 201": "A+"},
+        ),
+    ],
+)
+def test_or_splitting_prose_ending_in_course_code_fails_closed(raw, adversarial_taken):
+    ast = parse_prereq_to_ast(raw)
+    assert ast["node_type"] == "MANUAL_APPROVAL"
+    assert evaluate_ast(ast, adversarial_taken)["satisfied"] is False
+
+
+def test_or_prose_course_code_guard_preserves_valid_branches():
+    # CMPT 310: MANUAL branch is last child (not followed by a bare course branch)
+    ast_310 = parse_prereq_to_ast(
+        "A minimum grade of C- in CMPT 200, or a current student in the Cybersecurity Studies Minor with a minimum grade of C- in CYCS 200."
+    )
+    assert evaluate_ast(ast_310, {"CMPT 200": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_310, {"CYCS 200": "A+"})["satisfied"] is False
+
+    # Mutated CMPT 310 with embedded "minimum grade of C- in CYCS 200 or CYCS 201":
+    # _protect_unparsed_grade_clauses wraps the trailing prose clause safely.
+    ast_310_mut = parse_prereq_to_ast(
+        "A minimum grade of C- in CMPT 200, or a current student in the Cybersecurity Studies Minor with a minimum grade of C- in CYCS 200 or CYCS 201."
+    )
+    assert evaluate_ast(ast_310_mut, {"CMPT 200": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_310_mut, {"CYCS 201": "A+"})["satisfied"] is False
+
+    # SPAN 360: mixed-case Span 230 does not end in an uppercase course code
+    ast_360 = parse_prereq_to_ast("A minimum grade of C- in Span 230 or any 300-level SPAN course.")
+    assert evaluate_ast(ast_360, {"SPAN 301": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_360, {"SPAN 230": "A+"})["satisfied"] is False
+
+    # Explicit leading grade scope on next branch preserves valid OR alternative
+    ast_graded_rhs = parse_prereq_to_ast(
+        "Minimum grade of 70% in CMPT 101 or a minimum grade of C- in CMPT 103"
+    )
+    assert ast_graded_rhs == logic(
+        "OR",
+        manual("Minimum grade of 70% in CMPT 101"),
+        course("CMPT 103", "C-"),
+    )
+    assert evaluate_ast(ast_graded_rhs, {"CMPT 103": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_graded_rhs, {"CMPT 103": "D"})["satisfied"] is False

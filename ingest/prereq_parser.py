@@ -2157,6 +2157,15 @@ def _next_running_grade(running_grade: str, new_grade: str | None) -> str:
     return new_grade
 
 
+_MANUAL_TRAILING_COURSE_RE = re.compile(rf"\b{COURSE_CODE_PATTERN}\s*$")
+
+
+def _is_manual_ending_in_course_code(node: dict) -> bool:
+    return node.get("node_type") == "MANUAL_APPROVAL" and bool(
+        _MANUAL_TRAILING_COURSE_RE.search(node.get("raw_text", "").strip())
+    )
+
+
 def _parse_branch_list(
     expr: str,
     op: str,
@@ -2165,6 +2174,7 @@ def _parse_branch_list(
     ambiguous_state: dict | None,
     *,
     outer_prefix_nodes: list[dict] | None = None,
+    is_semi_split: bool = False,
 ) -> list[dict] | None:
     prefix = list(outer_prefix_nodes) if outer_prefix_nodes else []
     parsed_nodes: list[dict] = []
@@ -2253,6 +2263,7 @@ def _parse_branch_list(
                     sub_op: str | None = None
                     sub_parts: list[str] = []
                     sub_grade = running_grade
+                    sub_is_semi = False
                     recurse_expr = cand
                     semi_subs = split_at_top_level(cand, r";")
                     if len(semi_subs) <= 1:
@@ -2270,6 +2281,7 @@ def _parse_branch_list(
                         else:
                             recurse_expr = ""
                     if recurse_expr and len(semi_subs) > 1:
+                        sub_is_semi = True
                         later_subs = semi_subs[1:]
                         has_semi_or = any(
                             re.match(r"^\s*or\b", p, re.IGNORECASE) for p in later_subs
@@ -2358,6 +2370,7 @@ def _parse_branch_list(
                                 sub_grade,
                                 ambiguous_state,
                                 outer_prefix_nodes=all_earlier,
+                                is_semi_split=sub_is_semi,
                             )
                             if sub_children is None:
                                 return None
@@ -2374,6 +2387,14 @@ def _parse_branch_list(
             running_grade, _propagated_branch_grade(part)
         )
 
+    if op == "OR" and not is_semi_split:
+        for idx in range(len(parsed_nodes) - 1):
+            if (
+                _is_manual_ending_in_course_code(parsed_nodes[idx])
+                and _strip_leading_grade_scope(parts[idx + 1].strip())[0] is None
+            ):
+                return None
+
     return parsed_nodes
 
 
@@ -2383,6 +2404,8 @@ def _parse_branches_with_trailing_exclusion(
     parts: list[str],
     current_grade: str,
     ambiguous_state: dict | None,
+    *,
+    is_semi_split: bool = False,
 ) -> dict:
     children = _parse_branch_list(
         expr,
@@ -2390,6 +2413,7 @@ def _parse_branches_with_trailing_exclusion(
         parts,
         current_grade,
         ambiguous_state,
+        is_semi_split=is_semi_split,
     )
     if children is None:
         return make_course_node(expr)
@@ -2439,7 +2463,12 @@ def _parse_expr(
                 current_grade = scope_grade or inherited_grade
                 branches = [stripped_first] + or_branches[1:]
                 return _parse_branches_with_trailing_exclusion(
-                    expr, "OR", branches, current_grade, ambiguous_state
+                    expr,
+                    "OR",
+                    branches,
+                    current_grade,
+                    ambiguous_state,
+                    is_semi_split=True,
                 )
 
         if has_semi_or and not has_semi_and:
@@ -2450,7 +2479,12 @@ def _parse_expr(
                 for part in later_parts
             ]
             return _parse_branches_with_trailing_exclusion(
-                expr, "OR", cleaned_branches, current_grade, ambiguous_state
+                expr,
+                "OR",
+                cleaned_branches,
+                current_grade,
+                ambiguous_state,
+                is_semi_split=True,
             )
 
         scope_grade, stripped_first = _strip_leading_grade_scope(semi_parts[0])
@@ -2460,7 +2494,12 @@ def _parse_expr(
             for part in later_parts
         ]
         return _parse_branches_with_trailing_exclusion(
-            expr, "AND", clauses, current_grade, ambiguous_state
+            expr,
+            "AND",
+            clauses,
+            current_grade,
+            ambiguous_state,
+            is_semi_split=True,
         )
 
     # 2. Extract leading grade scope and unwrap any newly exposed outer parentheses.

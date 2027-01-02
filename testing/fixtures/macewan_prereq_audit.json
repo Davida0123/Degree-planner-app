@@ -9,8 +9,8 @@
       "total": 1229,
       "structured": 894,
       "manual_approval": 335,
-      "manual_full": 169,
-      "manual_partial": 166,
+      "manual_full": 172,
+      "manual_partial": 163,
       "manual_approval_nodes": 392,
       "pct_structured": 72.74,
       "pct_manual_approval": 27.26,
@@ -27470,16 +27470,14 @@
         "HIST 476"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <NUM> credits of <NUM>- or <NUM>-level <DEPT>, including at least <NUM> credits from <COURSE>, <COURSE>, <COURSE>, or <COURSE>.",
-      "ast_sha256": "8158eb4479f4a7c3",
+      "ast_sha256": "20be76ca9601d5b0",
       "warnings": []
     },
     {
@@ -27489,16 +27487,14 @@
         "HIST 411"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in <NUM> credits of <NUM>- or <NUM>-level <DEPT>, including at least <NUM> credits from <COURSE>, <COURSE>, or <COURSE>.",
-      "ast_sha256": "6a0f929125345b61",
+      "ast_sha256": "fd7a53363f0ba91f",
       "warnings": []
     },
     {
@@ -30143,16 +30139,14 @@
         "BIOL 315"
       ],
       "result_class": "MANUAL_APPROVAL",
-      "root_node_type": "OR",
+      "root_node_type": "MANUAL_APPROVAL",
       "node_types": [
-        "COURSE_CHECK",
-        "MANUAL_APPROVAL",
-        "OR"
+        "MANUAL_APPROVAL"
       ],
       "manual_node_count": 1,
       "override_hit": false,
       "template": "minimum grades of <GRADE> in two <NUM>-level or higher biological sciences courses (<DEPT>, <DEPT>, <DEPT>, <DEPT>, or <DEPT>), of which one must be <COURSE> or <COURSE>.",
-      "ast_sha256": "569796e0b3d4e178",
+      "ast_sha256": "d26399b05e41104a",
       "warnings": []
     },
     {
