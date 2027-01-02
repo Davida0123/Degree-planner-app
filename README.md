@@ -32,11 +32,17 @@ A Python backend toolkit for scraping the MacEwan University course catalog, par
   - `CorpusCatalog` (`degree/catalog.py`): Indexes the frozen golden corpus (`testing/fixtures/macewan_prereq_corpus.json`, `2,195` courses) without requiring `MacEwan_courses.json`, caches parsed ASTs (returning deep copies), rejects duplicate normalized keys and negative/non-finite credits (preserving legitimate `0`-credit courses), enforces fail-closed unknown-course, self-prerequisite exclusion, and `MANUAL_APPROVAL` semantics (`"check manually"`, never `"eligible"`, including blank/`None` `raw_text` nodes and `manual_only_blocker` distinction; satisfied `OR`/`AT_LEAST_N` branches do not mask missing `AND` siblings), normalizes course codes/grades (rejecting conflicting duplicates), excludes 000-level preparatory courses from credit checks and lab sets, blocks unknown courses from satisfying wildcards under `strict_catalog=True`, honors `departments` filters uniformly in `eligible_next()`, and partitions candidates into disjoint `eligible` / `check_manually` / `ineligible` lists.
   - `DegreeSpec` & `evaluate_degree` (`degree/model.py`, `degree/programs.py`): Data-driven 120-credit MacEwan BSc Computer Science degree model across 4 streams (`general`, `systems_security`, `databases_viz`, `gaming`). Tracks major core (15 cr), supporting math/stats (9 cr), stream requirements, major depth (42 CMPT, 36 senior CMPT, 15 300/400 CMPT, 6 400-level CMPT, max 9 independent study from `CMPT 398`/`496`/`498`), 36-credit BSc breadth with disjoint rules, fail-closed `allowed_courses` (`None` = unrestricted, `frozenset()` = match nothing), and embedded verified 2026-2027 lab-science allowlists (`42` `BIOL`/`EASC`, `32` `CHEM`/`PHYS`), Science minimum (`72` cr, conservatively excluding `PSYC` and explicitly excluding `CMPT 104`, `MATH 160`, `MATH 170`), malformed course-code rejection (`invalid_courses`), overall/major GPA (`>= 2.0`, failing closed when `None`), mutual exclusion pairs (always preferring completed courses over `IP`), and an exact discrete joint 3-cap + Science feasibility DP solver (`solve_degree_caps`) over 48 junior, 60 major, and 60 transfer caps (handling non-uniform weights via exact rational scaling).
   - `DegreePlanner` (`degree/planner.py`): Unified facade wired to corpus ASTs providing `evaluate()` (single `evaluate_degree()` pass), `can_take()`, and `eligible_next()` (scopes: `"degree"`, `"major"`, `"all"`). Propagates `catalog.course_credits` into degree evaluation, blocks mutual-exclusion partners symmetrically, and uses exact cached cap-advancement and subset-cap checks for `satisfies_requirements` and `candidate_courses`.
-- **Automated Tests (`testing/`)**: Offline `pytest` unit tests covering normalization, AST parsing, non-letter grades, `LEVEL_CHECK`/`CREDIT_CHECK`/`AT_LEAST_N`, the 4-layer pipeline, golden corpus audit invariants, scraper import safety, the golden corpus acceptance gate (`testing/test_corpus_acceptance.py`), within-template mutation checks (`testing/test_template_mutations.py`) verifying zero false-satisfies across all `1,229` corpus strings and all `493` template clusters, corpus-backed eligibility (`testing/test_catalog_eligibility.py`, including the 403-course `MANUAL_APPROVAL` safety gate and 2,195-course zero-self-satisfaction gate), BSc CS degree requirements (`testing/test_degree_model.py`, including joint Science/cap feasibility and non-uniform weight DP tests), and `DegreePlanner` with a David-like transcript fixture (`testing/test_degree_planner.py`).
+- **Automated Tests (`testing/`)**: Offline `pytest` unit tests covering normalization, AST parsing, non-letter grades, `LEVEL_CHECK`/`CREDIT_CHECK`/`AT_LEAST_N`, the 4-layer pipeline, golden corpus audit invariants, scraper import safety, the golden corpus acceptance gate (`testing/test_corpus_acceptance.py`), within-template mutation checks (`testing/test_template_mutations.py`) verifying zero false-satisfies across all `1,229` corpus strings and all `493` template clusters, corpus-backed eligibility (`testing/test_catalog_eligibility.py`, including the 403-course `MANUAL_APPROVAL` safety gate and 2,195-course zero-self-satisfaction gate), BSc CS degree requirements (`testing/test_degree_model.py`, including joint Science/cap feasibility and non-uniform weight DP tests), `DegreePlanner` with a David-like transcript fixture (`testing/test_degree_planner.py`), and the minimal UI service/HTTP server (`testing/test_ui_service.py`, `testing/test_ui_server.py`).
+- **Minimal Local UI (`ui/`)**: Zero-new-dependency local web UI served by Python's stdlib `ThreadingHTTPServer` (`ui/server.py`) with a cached service layer (`ui/service.py`) and vanilla HTML/CSS/JS (`ui/static/`) backed by the frozen golden corpus (no `.env`, no `MacEwan_courses.json`, no auth, no external CDNs).
+  - Preloads `DEMO_TRANSCRIPT` (42/120 applicable credits, 78 remaining, 14 remaining requirements, 20 eligible next courses, and 5 manual-check courses on `stream="general"`, `next_scope="major"`).
+  - Supports single-course entry/inline grade editing/removal, bulk paste with conflicting-duplicate detection, stream switching across all 4 BSc CS streams, next-course scope switching (`major`, `degree`, `all`), IP toggles (`allow_in_progress`, `include_in_progress_credits`), live text filtering, clickable requirement candidate pills, and single-course lookup (`POST /api/can-take`).
+  - Visually separates **Manual-Check Required** (`MANUAL_APPROVAL` / unknown courses) into a distinct dashed amber panel with a callout banner, `MANUAL CHECK` badges, and `Manual approval only` vs `Manual + missing prereqs` sub-tags so manual items are never mixed into **Eligible Next**.
+
+![MacEwan Degree Planner Minimal UI](docs/minimal-ui-screenshot.png)
 
 ## What Is Not Built Yet
 
-- **No UI**: There is no frontend or interactive web/desktop interface yet.
+- **Demo-Grade Local UI Only**: No accounts/authentication, no cloud hosting or deployment, and no persistence beyond the active browser session.
 - **No LLM Extraction**: Prerequisite parsing remains deterministic; LLM-based extraction for remaining `MANUAL_APPROVAL` prose is not built yet.
 - **No Professor Ratings**: Instructor/professor rating integration does not exist.
 - **No Multi-Term Simulation**: Multi-term schedule planning and course sequencing simulations are not built yet.
@@ -77,6 +83,16 @@ assert any(r["course_code"] == "CMPT 395" for r in next_major["eligible"])
 assert all(r["course_code"] != "CMPT 496" for r in next_major["eligible"])
 assert any(r["course_code"] == "CMPT 496" for r in next_major["check_manually"])
 ```
+
+### Running the Minimal UI
+
+Launch locally with one command (no `.env`, no `MacEwan_courses.json`, and no auth required):
+
+```powershell
+python -m ui
+```
+
+Open `http://127.0.0.1:8000/` (optional flags: `--host`, `--port`, `--open` to launch your default browser automatically).
 
 ## Setup & Running Tests
 
