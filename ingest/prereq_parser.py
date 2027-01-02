@@ -1,4 +1,5 @@
 import copy
+import itertools
 import json
 from pathlib import Path
 import re
@@ -528,7 +529,9 @@ def _normalize_prereq_with_metadata(
 
     # 4. Handle serial OR lists: "CMPT 101, CMPT 103 or CMPT 200" -> "CMPT 101 or CMPT 103 or CMPT 200"
     serial_or_pattern = (
-        rf"(\b{COURSE_CODE_PATTERN}\b)\s*,\s*(?=\b{COURSE_CODE_PATTERN}\b\s+(?i:or)\b)"
+        rf"(\b{COURSE_CODE_PATTERN}\b)\s*,\s*"
+        rf"(?=\b{COURSE_CODE_PATTERN}\b\s+(?i:or)\s+"
+        rf"(?:(?:{GRADE_TOKEN_PATTERN}\s+)?(?i:in)\s+)?\b{COURSE_CODE_PATTERN}\b)"
     )
     while re.search(serial_or_pattern, text):
         text = re.sub(serial_or_pattern, r"\1 or ", text)
@@ -1727,14 +1730,12 @@ def _parse_at_least_n(
     parts = split_at_top_level(inner, TOP_LEVEL_OR_RE)
     if len(parts) < 2 or count > len(parts):
         return None
-    if ambiguous_state is not None and (
-        len(split_at_top_level(inner, r";")) > 1
-        or any(
-            _has_parseable_rule(p) and len(split_at_top_level(p, r"\band\b")) > 1
-            for p in parts
-        )
+    if len(split_at_top_level(inner, r";")) > 1 or any(
+        len(split_at_top_level(p, r"\band\b")) > 1 for p in parts
     ):
-        ambiguous_state["found"] = True
+        if ambiguous_state is not None:
+            ambiguous_state["found"] = True
+        return None
     children = _parse_branch_list(
         inner,
         "OR",
@@ -2157,6 +2158,15 @@ def _next_running_grade(running_grade: str, new_grade: str | None) -> str:
     return new_grade
 
 
+_MANUAL_TRAILING_COURSE_RE = re.compile(rf"\b{COURSE_CODE_PATTERN}\s*$")
+
+
+def _is_manual_ending_in_course_code(node: dict) -> bool:
+    return node.get("node_type") == "MANUAL_APPROVAL" and bool(
+        _MANUAL_TRAILING_COURSE_RE.search(node.get("raw_text", "").strip())
+    )
+
+
 def _parse_branch_list(
     expr: str,
     op: str,
@@ -2165,6 +2175,7 @@ def _parse_branch_list(
     ambiguous_state: dict | None,
     *,
     outer_prefix_nodes: list[dict] | None = None,
+    is_semi_split: bool = False,
 ) -> list[dict] | None:
     prefix = list(outer_prefix_nodes) if outer_prefix_nodes else []
     parsed_nodes: list[dict] = []
@@ -2253,6 +2264,7 @@ def _parse_branch_list(
                     sub_op: str | None = None
                     sub_parts: list[str] = []
                     sub_grade = running_grade
+                    sub_is_semi = False
                     recurse_expr = cand
                     semi_subs = split_at_top_level(cand, r";")
                     if len(semi_subs) <= 1:
@@ -2270,6 +2282,7 @@ def _parse_branch_list(
                         else:
                             recurse_expr = ""
                     if recurse_expr and len(semi_subs) > 1:
+                        sub_is_semi = True
                         later_subs = semi_subs[1:]
                         has_semi_or = any(
                             re.match(r"^\s*or\b", p, re.IGNORECASE) for p in later_subs
@@ -2292,11 +2305,13 @@ def _parse_branch_list(
                         if has_semi_or and (has_semi_and or has_trailing_bare):
                             or_branches = split_at_top_level(recurse_expr, r";\s*or\b")
                             if len(or_branches) > 1:
-                                if ambiguous_state is not None and any(
+                                if any(
                                     len(split_at_top_level(b, r";")) > 1
                                     for b in or_branches
                                 ):
-                                    ambiguous_state["found"] = True
+                                    if ambiguous_state is not None:
+                                        ambiguous_state["found"] = True
+                                    return None
                                 sub_op = "OR"
                                 scope_g, stripped_0 = _strip_leading_grade_scope(
                                     or_branches[0]
@@ -2326,12 +2341,13 @@ def _parse_branch_list(
                     elif recurse_expr:
                         or_subs = split_at_top_level(recurse_expr, TOP_LEVEL_OR_RE)
                         if len(or_subs) > 1:
-                            if ambiguous_state is not None and any(
-                                _has_parseable_rule(p)
-                                and len(split_at_top_level(p, r"\band\b")) > 1
+                            if any(
+                                len(split_at_top_level(p, r"\band\b")) > 1
                                 for p in or_subs
                             ):
-                                ambiguous_state["found"] = True
+                                if ambiguous_state is not None:
+                                    ambiguous_state["found"] = True
+                                return None
                             sub_op = "OR"
                             sub_parts = or_subs
                         else:
@@ -2355,6 +2371,7 @@ def _parse_branch_list(
                                 sub_grade,
                                 ambiguous_state,
                                 outer_prefix_nodes=all_earlier,
+                                is_semi_split=sub_is_semi,
                             )
                             if sub_children is None:
                                 return None
@@ -2371,6 +2388,14 @@ def _parse_branch_list(
             running_grade, _propagated_branch_grade(part)
         )
 
+    if op == "OR" and not is_semi_split:
+        for idx in range(len(parsed_nodes) - 1):
+            if (
+                _is_manual_ending_in_course_code(parsed_nodes[idx])
+                and _strip_leading_grade_scope(parts[idx + 1].strip())[0] is None
+            ):
+                return None
+
     return parsed_nodes
 
 
@@ -2380,6 +2405,8 @@ def _parse_branches_with_trailing_exclusion(
     parts: list[str],
     current_grade: str,
     ambiguous_state: dict | None,
+    *,
+    is_semi_split: bool = False,
 ) -> dict:
     children = _parse_branch_list(
         expr,
@@ -2387,6 +2414,7 @@ def _parse_branches_with_trailing_exclusion(
         parts,
         current_grade,
         ambiguous_state,
+        is_semi_split=is_semi_split,
     )
     if children is None:
         return make_course_node(expr)
@@ -2426,15 +2454,22 @@ def _parse_expr(
         if has_semi_or and (has_semi_and or has_trailing_bare_after_semi_or):
             or_branches = split_at_top_level(expr, r";\s*or\b")
             if len(or_branches) > 1:
-                if ambiguous_state is not None and any(
+                if any(
                     len(split_at_top_level(branch, r";")) > 1 for branch in or_branches
                 ):
-                    ambiguous_state["found"] = True
+                    if ambiguous_state is not None:
+                        ambiguous_state["found"] = True
+                    return make_course_node(expr)
                 scope_grade, stripped_first = _strip_leading_grade_scope(or_branches[0])
                 current_grade = scope_grade or inherited_grade
                 branches = [stripped_first] + or_branches[1:]
                 return _parse_branches_with_trailing_exclusion(
-                    expr, "OR", branches, current_grade, ambiguous_state
+                    expr,
+                    "OR",
+                    branches,
+                    current_grade,
+                    ambiguous_state,
+                    is_semi_split=True,
                 )
 
         if has_semi_or and not has_semi_and:
@@ -2445,7 +2480,12 @@ def _parse_expr(
                 for part in later_parts
             ]
             return _parse_branches_with_trailing_exclusion(
-                expr, "OR", cleaned_branches, current_grade, ambiguous_state
+                expr,
+                "OR",
+                cleaned_branches,
+                current_grade,
+                ambiguous_state,
+                is_semi_split=True,
             )
 
         scope_grade, stripped_first = _strip_leading_grade_scope(semi_parts[0])
@@ -2455,7 +2495,12 @@ def _parse_expr(
             for part in later_parts
         ]
         return _parse_branches_with_trailing_exclusion(
-            expr, "AND", clauses, current_grade, ambiguous_state
+            expr,
+            "AND",
+            clauses,
+            current_grade,
+            ambiguous_state,
+            is_semi_split=True,
         )
 
     # 2. Extract leading grade scope and unwrap any newly exposed outer parentheses.
@@ -2501,11 +2546,10 @@ def _parse_expr(
     # 3. Lowest precedence binary operator: OR
     or_parts = split_at_top_level(expr, TOP_LEVEL_OR_RE)
     if len(or_parts) > 1:
-        if ambiguous_state is not None and any(
-            _has_parseable_rule(p) and len(split_at_top_level(p, r"\band\b")) > 1
-            for p in or_parts
-        ):
-            ambiguous_state["found"] = True
+        if any(len(split_at_top_level(p, r"\band\b")) > 1 for p in or_parts):
+            if ambiguous_state is not None:
+                ambiguous_state["found"] = True
+            return make_course_node(expr)
         return _parse_branches_with_trailing_exclusion(
             expr, "OR", or_parts, current_grade, ambiguous_state
         )
@@ -2912,6 +2956,355 @@ def _dedupe_preserve_order(items: list[str]) -> list[str]:
     return list(dict.fromkeys(items))
 
 
+def _is_scoped_wildcard(node: dict) -> bool:
+    node_type = node.get("node_type")
+    if node_type == "LEVEL_CHECK":
+        return True
+    if node_type == "CREDIT_CHECK":
+        return (
+            bool(node.get("departments"))
+            or node.get("min_level") is not None
+            or node.get("max_level") is not None
+        )
+    return False
+
+
+def _contains_scoped_wildcard(node: dict) -> bool:
+    if _is_scoped_wildcard(node):
+        return True
+    return any(_contains_scoped_wildcard(child) for child in node.get("children", []))
+
+
+def _child_assignment_priority(node: dict) -> int:
+    node_type = node.get("node_type")
+    if node_type == "CREDIT_CHECK" and not _is_scoped_wildcard(node):
+        return 3
+    if not _contains_scoped_wildcard(node):
+        return 0
+    if node_type == "LEVEL_CHECK":
+        return 1
+    def _has_scoped_credit(n: dict) -> bool:
+        if n.get("node_type") == "CREDIT_CHECK" and _is_scoped_wildcard(n):
+            return True
+        return any(_has_scoped_credit(c) for c in n.get("children", []))
+    return 2 if _has_scoped_credit(node) else 1
+
+
+def _node_relevant_courses(node: dict, taken_norm: dict[str, str]) -> set[str]:
+    node_type = node.get("node_type")
+    if node_type == "COURSE_CHECK":
+        code = re.sub(r"\s+", " ", node["course_code"].strip()).upper()
+        return {code} if code in taken_norm else set()
+    if node_type in {"LEVEL_CHECK", "CREDIT_CHECK"} and _is_scoped_wildcard(node):
+        departments = [d.strip().upper() for d in node.get("departments", [])]
+        min_level = node.get("min_level")
+        max_level = node.get("max_level")
+        exclude = {
+            re.sub(r"\s+", " ", c.strip()).upper() for c in node.get("exclude", [])
+        }
+        relevant: set[str] = set()
+        for code in taken_norm:
+            if code in exclude:
+                continue
+            m = re.fullmatch(r"([A-Z]{3,4})\s+(\d{3})", code)
+            if not m:
+                continue
+            dept, num = m.group(1), int(m.group(2))
+            if departments and dept not in departments:
+                continue
+            if min_level is not None and num < int(min_level):
+                continue
+            if max_level is not None and num > int(max_level):
+                continue
+            relevant.add(code)
+        return relevant
+    if node_type in {"AND", "OR", "AT_LEAST_N"}:
+        out: set[str] = set()
+        for child in node.get("children", []):
+            out.update(_node_relevant_courses(child, taken_norm))
+        return out
+    return set()
+
+
+def _iter_ordered_and_assignments(
+    children: list[dict],
+    taken_norm: dict[str, str],
+    *,
+    allow_in_progress: bool,
+    course_credits: dict[str, float] | None,
+    default_credits: float,
+    forbidden: frozenset[str],
+    outer_contended: set[str],
+):
+    ordered = sorted(children, key=_child_assignment_priority)
+    suffix_rel: list[set[str]] = [set() for _ in range(len(ordered) + 1)]
+    for idx in range(len(ordered) - 1, -1, -1):
+        suffix_rel[idx] = suffix_rel[idx + 1] | _node_relevant_courses(
+            ordered[idx], taken_norm
+        )
+
+    def _recurse(idx: int, forb: frozenset[str], acc_consumed: frozenset[str], acc_ip: tuple[str, ...]):
+        if idx == len(ordered):
+            yield acc_consumed, acc_ip
+            return
+        contended = outer_contended | suffix_rel[idx + 1]
+        seen_local: set[tuple[frozenset[str], tuple[str, ...]]] = set()
+        for consumed, used_ip in _iter_disjoint_assignments(
+            ordered[idx],
+            taken_norm,
+            allow_in_progress=allow_in_progress,
+            course_credits=course_credits,
+            default_credits=default_credits,
+            forbidden=forb,
+            contended=contended,
+        ):
+            key = (consumed, used_ip)
+            if key in seen_local:
+                continue
+            seen_local.add(key)
+            yield from _recurse(
+                idx + 1,
+                forb | consumed,
+                acc_consumed | consumed,
+                acc_ip + used_ip,
+            )
+
+    yield from _recurse(0, forbidden, frozenset(), ())
+
+
+def _iter_disjoint_assignments(
+    node: dict | None,
+    taken_norm: dict[str, str],
+    *,
+    allow_in_progress: bool,
+    course_credits: dict[str, float] | None,
+    default_credits: float,
+    forbidden: frozenset[str] = frozenset(),
+    contended: set[str] | None = None,
+):
+    if not node or node.get("node_type") == "NONE":
+        yield frozenset(), ()
+        return
+
+    node_type = node.get("node_type")
+    eff_contended = contended or set()
+
+    if node_type == "MANUAL_APPROVAL":
+        return
+
+    if node_type == "COURSE_CHECK":
+        course_code = re.sub(r"\s+", " ", node["course_code"].strip()).upper()
+        min_grade = _validate_min_grade(node.get("min_grade", "D"))
+        if course_code in forbidden:
+            return
+        actual_grade = taken_norm.get(course_code)
+        if actual_grade is None:
+            return
+        ok, used_ip, _ = grade_satisfies(
+            actual_grade, min_grade, allow_in_progress=allow_in_progress
+        )
+        if ok:
+            yield frozenset({course_code}), (course_code,) if used_ip else ()
+        return
+
+    if node_type == "LEVEL_CHECK":
+        departments = [d.strip().upper() for d in node.get("departments", [])]
+        min_level = int(node.get("min_level", 100))
+        max_level = int(node.get("max_level", 999))
+        count = int(node.get("count", 1))
+        min_grade = _validate_min_grade(node.get("min_grade", "D"))
+        exclude = {
+            re.sub(r"\s+", " ", c.strip()).upper() for c in node.get("exclude", [])
+        }
+        eligible: list[tuple[bool, str]] = []
+        for code, actual_grade in sorted(taken_norm.items()):
+            if code in forbidden or code in exclude:
+                continue
+            code_match = re.fullmatch(r"([A-Z]{3,4})\s+(\d{3})", code)
+            if not code_match:
+                continue
+            dept, num = code_match.group(1), int(code_match.group(2))
+            if departments and dept not in departments:
+                continue
+            if not (min_level <= num <= max_level):
+                continue
+            ok, used_ip, _ = grade_satisfies(
+                actual_grade, min_grade, allow_in_progress=allow_in_progress
+            )
+            if ok:
+                eligible.append((used_ip, code))
+        eligible.sort(key=lambda item: (item[0], item[1]))
+        free = [item for item in eligible if item[1] not in eff_contended]
+        shared = [item for item in eligible if item[1] in eff_contended]
+        chosen_free = free[:count]
+        need = count - len(chosen_free)
+        if need <= 0:
+            yield (
+                frozenset(c for _, c in chosen_free),
+                tuple(c for is_ip, c in chosen_free if is_ip),
+            )
+            return
+        if len(shared) < need:
+            return
+        for comb in itertools.combinations(shared, need):
+            chosen = chosen_free + list(comb)
+            yield (
+                frozenset(c for _, c in chosen),
+                tuple(c for is_ip, c in chosen if is_ip),
+            )
+        return
+
+    if node_type == "CREDIT_CHECK":
+        if not _is_scoped_wildcard(node):
+            res = _evaluate_node(
+                node,
+                taken_norm,
+                allow_in_progress=allow_in_progress,
+                course_credits=course_credits,
+                default_credits=default_credits,
+            )
+            if res["satisfied"]:
+                yield frozenset(), tuple(res.get("in_progress", []))
+            return
+        min_credits = float(node.get("min_credits", 0))
+        departments = [d.strip().upper() for d in node.get("departments", [])]
+        min_level = node.get("min_level")
+        max_level = node.get("max_level")
+        min_grade = _validate_min_grade(node.get("min_grade", "D"))
+        exclude = {
+            re.sub(r"\s+", " ", c.strip()).upper() for c in node.get("exclude", [])
+        }
+        eligible_cr: list[tuple[bool, str, float]] = []
+        for code, actual_grade in sorted(taken_norm.items()):
+            if code in forbidden or code in exclude:
+                continue
+            code_match = re.fullmatch(r"([A-Z]{3,4})\s+(\d{3})", code)
+            if not code_match:
+                continue
+            dept, num = code_match.group(1), int(code_match.group(2))
+            if departments and dept not in departments:
+                continue
+            if min_level is not None and num < int(min_level):
+                continue
+            if max_level is not None and num > int(max_level):
+                continue
+            ok, used_ip, _ = grade_satisfies(
+                actual_grade, min_grade, allow_in_progress=allow_in_progress
+            )
+            if ok:
+                cr = (
+                    course_credits.get(code, default_credits)
+                    if course_credits is not None
+                    else default_credits
+                )
+                eligible_cr.append((used_ip, code, float(cr)))
+        eligible_cr.sort(key=lambda item: (item[0], -item[2], item[1]))
+        free_cr = [item for item in eligible_cr if item[1] not in eff_contended]
+        shared_cr = [item for item in eligible_cr if item[1] in eff_contended]
+        chosen_free_cr: list[tuple[bool, str, float]] = []
+        free_total = 0.0
+        for item in free_cr:
+            chosen_free_cr.append(item)
+            free_total += item[2]
+            if free_total >= min_credits:
+                yield (
+                    frozenset(c for _, c, _ in chosen_free_cr),
+                    tuple(c for is_ip, c, _ in chosen_free_cr if is_ip),
+                )
+                return
+        need = min_credits - free_total
+        suffix_sum = [0.0] * (len(shared_cr) + 1)
+        for idx in range(len(shared_cr) - 1, -1, -1):
+            suffix_sum[idx] = suffix_sum[idx + 1] + shared_cr[idx][2]
+        if suffix_sum[0] < need:
+            return
+
+        def _dfs_cr(idx: int, acc: float, picked: list[tuple[bool, str, float]]):
+            if acc >= need:
+                chosen = chosen_free_cr + picked
+                yield (
+                    frozenset(c for _, c, _ in chosen),
+                    tuple(c for is_ip, c, _ in chosen if is_ip),
+                )
+                return
+            if idx >= len(shared_cr) or acc + suffix_sum[idx] < need:
+                return
+            picked.append(shared_cr[idx])
+            yield from _dfs_cr(idx + 1, acc + shared_cr[idx][2], picked)
+            picked.pop()
+            yield from _dfs_cr(idx + 1, acc, picked)
+
+        yield from _dfs_cr(0, 0.0, [])
+        return
+
+    if node_type == "OR":
+        children = node.get("children", [])
+        if not children:
+            yield frozenset(), ()
+            return
+        seen_or: set[tuple[frozenset[str], tuple[str, ...]]] = set()
+        for child in children:
+            for consumed, used_ip in _iter_disjoint_assignments(
+                child,
+                taken_norm,
+                allow_in_progress=allow_in_progress,
+                course_credits=course_credits,
+                default_credits=default_credits,
+                forbidden=forbidden,
+                contended=eff_contended,
+            ):
+                key = (consumed, used_ip)
+                if key in seen_or:
+                    continue
+                seen_or.add(key)
+                yield consumed, used_ip
+        return
+
+    if node_type == "AND":
+        children = node.get("children", [])
+        if not children:
+            yield frozenset(), ()
+            return
+        yield from _iter_ordered_and_assignments(
+            children,
+            taken_norm,
+            allow_in_progress=allow_in_progress,
+            course_credits=course_credits,
+            default_credits=default_credits,
+            forbidden=forbidden,
+            outer_contended=eff_contended,
+        )
+        return
+
+    if node_type == "AT_LEAST_N":
+        count = int(node.get("count", 1))
+        children = node.get("children", [])
+        if count <= 0:
+            yield frozenset(), ()
+            return
+        if count > len(children):
+            return
+        seen_aln: set[tuple[frozenset[str], tuple[str, ...]]] = set()
+        for comb in itertools.combinations(children, count):
+            for consumed, used_ip in _iter_ordered_and_assignments(
+                list(comb),
+                taken_norm,
+                allow_in_progress=allow_in_progress,
+                course_credits=course_credits,
+                default_credits=default_credits,
+                forbidden=forbidden,
+                outer_contended=eff_contended,
+            ):
+                key = (consumed, used_ip)
+                if key in seen_aln:
+                    continue
+                seen_aln.add(key)
+                yield consumed, used_ip
+        return
+
+    raise ValueError(f"Unknown AST node_type: {node_type!r}")
+
+
 def _evaluate_node(
     node: dict | None,
     taken_norm: dict[str, str],
@@ -2994,6 +3387,102 @@ def _evaluate_node(
         )
         failed = [res for res in results if not res["satisfied"]]
         if not failed:
+            if len(children) >= 2 and any(_contains_scoped_wildcard(c) for c in children):
+                comp_hit = next(
+                    _iter_disjoint_assignments(
+                        node,
+                        taken_norm,
+                        allow_in_progress=False,
+                        course_credits=course_credits,
+                        default_credits=default_credits,
+                    ),
+                    None,
+                )
+                if comp_hit is not None:
+                    return {
+                        "satisfied": True,
+                        "missing": [],
+                        "reason": "All prerequisite requirements satisfied.",
+                        "in_progress": [],
+                    }
+                if allow_in_progress:
+                    ip_hit = next(
+                        _iter_disjoint_assignments(
+                            node,
+                            taken_norm,
+                            allow_in_progress=True,
+                            course_credits=course_credits,
+                            default_credits=default_credits,
+                        ),
+                        None,
+                    )
+                    if ip_hit is not None:
+                        used_ip = _dedupe_preserve_order(list(ip_hit[1]))
+                        reason = (
+                            "All prerequisite requirements conditionally satisfied (with in-progress courses)."
+                            if used_ip
+                            else "All prerequisite requirements satisfied."
+                        )
+                        return {
+                            "satisfied": True,
+                            "missing": [],
+                            "reason": reason,
+                            "in_progress": used_ip,
+                        }
+                # No disjoint assignment exists: simulate greedy sequential consumption for details.
+                ordered = sorted(children, key=_child_assignment_priority)
+                remaining_taken = dict(taken_norm)
+                seq_failed: list[dict] = []
+                seq_ip: list[str] = []
+                for child in ordered:
+                    is_unscoped_cr = (
+                        child.get("node_type") == "CREDIT_CHECK"
+                        and not _is_scoped_wildcard(child)
+                    )
+                    child_taken = taken_norm if is_unscoped_cr else remaining_taken
+                    child_res = _evaluate_node(
+                        child,
+                        child_taken,
+                        allow_in_progress=allow_in_progress,
+                        course_credits=course_credits,
+                        default_credits=default_credits,
+                    )
+                    seq_ip.extend(child_res.get("in_progress", []))
+                    if child_res["satisfied"]:
+                        if not is_unscoped_cr:
+                            hit = next(
+                                _iter_disjoint_assignments(
+                                    child,
+                                    remaining_taken,
+                                    allow_in_progress=allow_in_progress,
+                                    course_credits=course_credits,
+                                    default_credits=default_credits,
+                                ),
+                                None,
+                            )
+                            if hit is not None:
+                                for code in hit[0]:
+                                    remaining_taken.pop(code, None)
+                    else:
+                        seq_failed.append(child_res)
+                if seq_failed:
+                    return {
+                        "satisfied": False,
+                        "missing": _dedupe_preserve_order(
+                            [item for res in seq_failed for item in res["missing"]]
+                        ),
+                        "reason": (
+                            "Missing required prerequisites (distinct courses required): "
+                            + "; ".join(res["reason"] for res in seq_failed)
+                        ),
+                        "in_progress": _dedupe_preserve_order(seq_ip),
+                    }
+                return {
+                    "satisfied": False,
+                    "missing": ["Distinct courses required across overlapping prerequisites."],
+                    "reason": "Available courses cannot simultaneously satisfy all requirements without double-counting.",
+                    "in_progress": _dedupe_preserve_order(in_progress + seq_ip),
+                }
             reason = (
                 "All prerequisite requirements conditionally satisfied (with in-progress courses)."
                 if in_progress
@@ -3103,6 +3592,65 @@ def _evaluate_node(
                         continue
                     seen_courses.add(cc)
                 ip_ok.append(res)
+
+        has_scoped_wildcard = any(_contains_scoped_wildcard(c) for c in children)
+        if has_scoped_wildcard and len(completed_ok) + len(ip_ok) >= count:
+            comp_hit = next(
+                _iter_disjoint_assignments(
+                    node,
+                    taken_norm,
+                    allow_in_progress=False,
+                    course_credits=course_credits,
+                    default_credits=default_credits,
+                ),
+                None,
+            )
+            if comp_hit is not None:
+                return {
+                    "satisfied": True,
+                    "missing": [],
+                    "reason": f"Satisfied at least {count} of {len(children)} requirements.",
+                    "in_progress": [],
+                }
+            if allow_in_progress:
+                ip_hit = next(
+                    _iter_disjoint_assignments(
+                        node,
+                        taken_norm,
+                        allow_in_progress=True,
+                        course_credits=course_credits,
+                        default_credits=default_credits,
+                    ),
+                    None,
+                )
+                if ip_hit is not None:
+                    used_ip = _dedupe_preserve_order(list(ip_hit[1]))
+                    return {
+                        "satisfied": True,
+                        "missing": [],
+                        "reason": (
+                            f"Conditionally satisfied at least {count} of {len(children)} "
+                            f"requirements (with in-progress courses)."
+                        ),
+                        "in_progress": used_ip,
+                    }
+            all_ip = _dedupe_preserve_order(
+                [item for res in results for item in res.get("in_progress", [])]
+            )
+            missing = _dedupe_preserve_order(
+                [item for res in failed for item in res["missing"]]
+            ) or [
+                f"Distinct courses required for at least {count} of {len(children)} options."
+            ]
+            return {
+                "satisfied": False,
+                "missing": missing,
+                "reason": (
+                    f"Available courses cannot satisfy {count} distinct requirements "
+                    f"of {len(children)} without double-counting."
+                ),
+                "in_progress": all_ip,
+            }
 
         if len(completed_ok) >= count:
             return {
