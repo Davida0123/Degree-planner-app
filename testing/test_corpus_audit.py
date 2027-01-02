@@ -355,16 +355,16 @@ def test_committed_audit_matches_live_parser_without_catalog_file(
     assert ds["total"] == 1229
     assert ds["structured"] == 894
     assert ds["manual_approval"] == 335
-    assert ds["manual_full"] == 165
-    assert ds["manual_partial"] == 170
+    assert ds["manual_full"] == 169
+    assert ds["manual_partial"] == 166
     assert ds["manual_approval_nodes"] == 392
     assert ds["pct_structured"] == 72.74
     assert ds["pct_manual_approval"] == 27.26
     assert ds["override_hits"] == 1
     assert ds["warning_counts"] == {
-        "AMBIGUOUS_PRECEDENCE": 85,
+        "AMBIGUOUS_PRECEDENCE": 89,
         "HEURISTIC_ADJACENT_COURSES": 1,
-        "UNKNOWN_COURSE_CODE": 120,
+        "UNKNOWN_COURSE_CODE": 119,
     }
 
     assert cc["total_courses"] == 2195
@@ -377,9 +377,9 @@ def test_committed_audit_matches_live_parser_without_catalog_file(
     assert cc["pct_manual_approval"] == 24.66
     assert cc["override_hits"] == 1
     assert cc["warning_counts"] == {
-        "AMBIGUOUS_PRECEDENCE": 93,
+        "AMBIGUOUS_PRECEDENCE": 97,
         "HEURISTIC_ADJACENT_COURSES": 1,
-        "UNKNOWN_COURSE_CODE": 179,
+        "UNKNOWN_COURSE_CODE": 178,
     }
 
     assert tp["distinct_templates"] == 493

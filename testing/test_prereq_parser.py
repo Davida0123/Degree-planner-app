@@ -2986,3 +2986,62 @@ def test_mixed_and_or_corpus_false_satisfies_fail_closed(raw, adversarial_taken)
     assert ast["node_type"] == "MANUAL_APPROVAL"
     assert any(w["kind"] == "AMBIGUOUS_PRECEDENCE" for w in warnings)
     assert evaluate_ast(ast, adversarial_taken)["satisfied"] is False
+
+
+@pytest.mark.parametrize(
+    "raw,single_course",
+    [
+        # NURS 384
+        ("NURS 380, NURS 381, NURS 382, NURS 383 OR Program Approval.", "NURS 380"),
+        # HLST 400
+        ("Minimum grade of C- in HLST 354, HLST 320 OR consent of the department.", "HLST 354"),
+        # CLAS 353
+        (
+            "A minimum grade of C- in CLAS 208, CLAS 209, CLAS 210, CLAS 250, CLAS 252, CLAS 255, CLAS 280, or consent of the department.",
+            "CLAS 208",
+        ),
+        # ECCS 380
+        (
+            "ECCS 270, ECCS 275, Minimum grade of C in INTD 105, ECCS 265 or with consent of the department.",
+            "ECCS 265",
+        ),
+        # SUST 301
+        ("One of SUST 201, SUST 302, or consent of the instructor.", "SUST 201"),
+    ],
+)
+def test_serial_or_ignores_non_course_tails(raw, single_course):
+    ast = parse_prereq_to_ast(raw)
+    assert len(collect_manual_texts(ast)) >= 1
+    assert evaluate_ast(ast, {single_course: "A+"})["satisfied"] is False
+
+
+def test_serial_or_preserves_valid_course_and_grade_tails():
+    # BCSC 343 ("or in ENGL 105")
+    assert parse_prereq_to_ast(
+        "Minimum grades of C- in BCSC 100 and in one of ENGL 103, ENGL 104, or in ENGL 105."
+    ) == logic(
+        "AND",
+        course("BCSC 100", "C-"),
+        logic("OR", course("ENGL 103", "C-"), course("ENGL 104", "C-"), course("ENGL 105", "C-")),
+    )
+    # BCSC 426 ("or CR in BCSC 397")
+    ast_426 = parse_prereq_to_ast(
+        "Minimum of C- in two of the following; BCSC 205, BCSC 312, BCSC 320, BCSC 322, BCSC 323, BCSC 324, BCSC 415, BCSC 423, BCSC 425, ENGL 102, ENGL 288, BCSC 313 or CR in BCSC 397."
+    )
+    assert ast_426["node_type"] == "AT_LEAST_N"
+    assert ast_426["count"] == 2
+    assert len(ast_426["children"]) == 13
+    # EASC 334
+    assert parse_prereq_to_ast("A minimum grade of C- in EASC 221, EASC 225, or ANTH 206.") == logic(
+        "OR", course("EASC 221", "C-"), course("EASC 225", "C-"), course("ANTH 206", "C-")
+    )
+    # CLAS 315
+    assert parse_prereq_to_ast(
+        "A minimum grade of C- in CLAS 209, CLAS 210 or CLAS 271; or a minimum grade of C- in CLAS 280 and permission of instructor."
+    ) == logic(
+        "OR",
+        course("CLAS 209", "C-"),
+        course("CLAS 210", "C-"),
+        course("CLAS 271", "C-"),
+        logic("AND", course("CLAS 280", "C-"), manual("permission of instructor.")),
+    )

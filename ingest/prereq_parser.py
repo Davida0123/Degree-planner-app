@@ -528,7 +528,9 @@ def _normalize_prereq_with_metadata(
 
     # 4. Handle serial OR lists: "CMPT 101, CMPT 103 or CMPT 200" -> "CMPT 101 or CMPT 103 or CMPT 200"
     serial_or_pattern = (
-        rf"(\b{COURSE_CODE_PATTERN}\b)\s*,\s*(?=\b{COURSE_CODE_PATTERN}\b\s+(?i:or)\b)"
+        rf"(\b{COURSE_CODE_PATTERN}\b)\s*,\s*"
+        rf"(?=\b{COURSE_CODE_PATTERN}\b\s+(?i:or)\s+"
+        rf"(?:(?:{GRADE_TOKEN_PATTERN}\s+)?(?i:in)\s+)?\b{COURSE_CODE_PATTERN}\b)"
     )
     while re.search(serial_or_pattern, text):
         text = re.sub(serial_or_pattern, r"\1 or ", text)
