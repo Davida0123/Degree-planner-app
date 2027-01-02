@@ -300,6 +300,91 @@ class TestScopesCapAwarenessAndConvenience:
         assert "CMPT 498" in rem_by_id["major_upper_cmpt"]["candidate_courses"]
         assert "CMPT 498" in rem_by_id["major_400_cmpt"]["candidate_courses"]
 
+    def test_planner_excludes_zero_credit_already_counted_and_excluded_ip_candidates(self):
+        from degree.catalog import CorpusCatalog
+        from degree.model import DegreeSpec, RequirementRule
+
+        # Repro A: mutually-exclusive IP pair must not leak excluded duplicate into candidate_courses
+        planner = DegreePlanner(stream="general")
+        rep_ip_pair = planner.evaluate(
+            {"STAT 151": "IP", "STAT 161": "IP"},
+            include_in_progress_credits=False,
+        )
+        for req in rep_ip_pair["remaining"]:
+            assert "STAT 151" not in req["candidate_courses"]
+            assert "STAT 161" not in req["candidate_courses"]
+
+        # Repro B: 0-credit courses cannot advance positive-credit rules or candidate_courses
+        zero_cat = CorpusCatalog.from_catalog(
+            {"CMPT 299": {"Prerequisites": "N/A", "Credits": "0", "Schedule": "(1-0-0)"}}
+        )
+        zero_planner = DegreePlanner(catalog=zero_cat)
+        zero_rep = zero_planner.evaluate({}, next_scope="major")
+        for req in zero_rep["remaining"]:
+            assert "CMPT 299" not in req["candidate_courses"]
+        zero_next = zero_planner.eligible_next({}, scope="major")
+        zero_by_code = {
+            r["course_code"]: r
+            for bucket in ("eligible", "check_manually", "ineligible")
+            for r in zero_next[bucket]
+        }
+        assert zero_by_code["CMPT 299"]["satisfies_requirements"] == []
+
+        # Repro C: already-completed and already-counted IP courses must not double-count
+        comp_next = planner.eligible_next({"CMPT 200": "A"}, scope="major", exclude_taken=False)
+        comp_by_code = {
+            r["course_code"]: r
+            for bucket in ("eligible", "check_manually", "ineligible")
+            for r in comp_next[bucket]
+        }
+        assert comp_by_code["CMPT 200"]["satisfies_requirements"] == []
+
+        ip_next = planner.eligible_next(
+            {"CMPT 229": "IP"},
+            scope="major",
+            include_in_progress_credits=True,
+            exclude_in_progress=False,
+        )
+        ip_by_code = {
+            r["course_code"]: r
+            for bucket in ("eligible", "check_manually", "ineligible")
+            for r in ip_next[bucket]
+        }
+        assert ip_by_code["CMPT 229"]["satisfies_requirements"] == []
+
+        # Adjacent case: completed course with grade below a stricter min_grade rule
+        # may still advance that specific rule via retake, never duplicate total/science credits.
+        strict_spec = DegreeSpec(
+            program_id="strict-grade",
+            name="Strict Grade Spec",
+            stream="custom",
+            target_credits=6.0,
+            min_science_credits=6.0,
+            science_departments=frozenset({"CMPT"}),
+            rules=(
+                RequirementRule(
+                    id="cmpt_200_c_minus",
+                    group="major_core",
+                    title="CMPT 200 (min C-)",
+                    required_credits=3.0,
+                    allowed_courses=frozenset({"CMPT 200"}),
+                    min_grade="C-",
+                ),
+            ),
+        )
+        strict_planner = DegreePlanner(spec=strict_spec)
+        retake_next = strict_planner.eligible_next(
+            {"CMPT 200": "D"},
+            scope="major",
+            exclude_taken=False,
+        )
+        retake_by_code = {
+            r["course_code"]: r
+            for bucket in ("eligible", "check_manually", "ineligible")
+            for r in retake_next[bucket]
+        }
+        assert retake_by_code["CMPT 200"]["satisfies_requirements"] == ["cmpt_200_c_minus"]
+
     def test_evaluate_calls_evaluate_degree_once(self, monkeypatch):
         import degree.planner as planner_mod
 

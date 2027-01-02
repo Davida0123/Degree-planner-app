@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Iterable
 
 from degree.catalog import (
+    EARNED_GRADES,
     CorpusCatalog,
     _validate_credit_value,
     is_preparatory_course,
@@ -23,6 +24,7 @@ from degree.model import (
     solve_degree_caps,
 )
 from degree.programs import get_bsc_cs_degree
+from ingest.prereq_parser import IN_PROGRESS_GRADES
 
 VALID_SCOPES = ("degree", "major", "all")
 
@@ -47,7 +49,7 @@ def _build_requirement_match_index(
     report: dict,
     *,
     include_in_progress_credits: bool,
-) -> tuple[dict[str, set[str]], set[str], set[str]]:
+) -> tuple[dict[str, set[str]], set[str], set[str], set[str]]:
     req_by_id = {r["id"]: r for r in report["requirements"]}
     remaining_ids = {r["id"] for r in report["remaining"]}
 
@@ -65,7 +67,7 @@ def _build_requirement_match_index(
         else:
             disjoint_excluded[rule.id] = set()
 
-    return disjoint_excluded, remaining_ids, blocked
+    return disjoint_excluded, remaining_ids, blocked, active_taken
 
 
 def _build_cap_probe(
@@ -134,6 +136,7 @@ def _requirements_advanced_by_course(
     remaining_ids: set[str],
     disjoint_excluded: dict[str, set[str]],
     blocked: set[str],
+    active_taken: set[str],
     eff_credits: dict[str, float],
     cap_probe,
     *,
@@ -150,7 +153,11 @@ def _requirements_advanced_by_course(
     for rule in spec.rules:
         if rule.id not in remaining_ids:
             continue
+        if cr <= 0.0 and rule.required_credits > 0.0:
+            continue
         if code in disjoint_excluded.get(rule.id, set()):
+            continue
+        if code in active_taken and code in req_by_id[rule.id].get("matched_courses", []):
             continue
         if (
             rule.capped_course_subset
@@ -163,11 +170,12 @@ def _requirements_advanced_by_course(
         if rule_matches_course(rule, code):
             hits.append(rule.id)
 
-    adv_sci, adv_tot = cap_probe(cr, is_j, is_m, is_s)
-    if adv_sci:
-        hits.append("science_credits")
-    if adv_tot:
-        hits.append("total_degree_credits")
+    if cr > 0.0 and code not in active_taken:
+        adv_sci, adv_tot = cap_probe(cr, is_j, is_m, is_s)
+        if adv_sci:
+            hits.append("science_credits")
+        if adv_tot:
+            hits.append("total_degree_credits")
 
     return hits
 
@@ -225,7 +233,7 @@ class DegreePlanner:
         *,
         include_in_progress_credits: bool,
     ) -> tuple[dict[str, list[str]], set[str]]:
-        disjoint_excluded, remaining_ids, blocked = _build_requirement_match_index(
+        disjoint_excluded, remaining_ids, blocked, active_taken = _build_requirement_match_index(
             self.spec,
             report,
             include_in_progress_credits=include_in_progress_credits,
@@ -250,6 +258,7 @@ class DegreePlanner:
                 remaining_ids,
                 disjoint_excluded,
                 blocked,
+                active_taken,
                 eff_credits,
                 cap_probe,
             )
@@ -401,12 +410,14 @@ class DegreePlanner:
             include_in_progress_credits=include_in_progress_credits,
         )
 
-        completed_or_ip = set(report["taken"]["completed"]) | set(
-            report["taken"]["in_progress"]
-        )
+        already_taken_or_ip = {
+            c
+            for c, g in taken_norm.items()
+            if g in EARNED_GRADES or g in IN_PROGRESS_GRADES
+        } | set(report["taken"]["excluded_duplicates"])
         candidates_by_req: dict[str, list[str]] = {rid: [] for rid in remaining_ids}
         for code, hits in sorted(advances_map.items()):
-            if code in completed_or_ip:
+            if code in already_taken_or_ip:
                 continue
             for rid in hits:
                 candidates_by_req[rid].append(code)
