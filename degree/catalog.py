@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from pathlib import Path
 import re
 from typing import Iterable
@@ -99,6 +100,21 @@ def normalize_transcript(taken: dict[str, str] | None) -> dict[str, str]:
     return normalized
 
 
+def _validate_credit_value(value: float, label: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be a finite non-negative number, got {value!r}")
+    val = float(value)
+    if not math.isfinite(val) or val < 0.0:
+        raise ValueError(f"{label} must be a finite non-negative number, got {value!r}")
+    return val
+
+
+def _manual_node_text(node: dict) -> str:
+    raw_val = node.get("raw_text")
+    text = "" if raw_val is None else str(raw_val)
+    return text.strip() or "Manual approval required"
+
+
 def collect_manual_texts(ast: dict | None) -> list[str]:
     """Collect deduplicated raw_text strings from all MANUAL_APPROVAL nodes in order."""
     if not ast:
@@ -107,12 +123,65 @@ def collect_manual_texts(ast: dict | None) -> list[str]:
 
     def _walk(node: dict) -> None:
         if node.get("node_type") == "MANUAL_APPROVAL":
-            raw_text = str(node.get("raw_text", "")).strip() or "Manual approval required"
+            raw_text = _manual_node_text(node)
             if raw_text not in found:
                 found.append(raw_text)
             return
         for child in node.get("children", []):
             _walk(child)
+
+    _walk(ast)
+    return found
+
+
+def collect_unsatisfied_manual_texts(
+    ast: dict | None,
+    eval_taken: dict[str, str],
+    *,
+    allow_in_progress: bool,
+    course_credits: dict[str, float],
+    default_credits: float,
+) -> list[str]:
+    """Collect active MANUAL_APPROVAL texts, ignoring already-satisfied OR/AT_LEAST_N nodes."""
+    if not ast:
+        return []
+    found: list[str] = []
+
+    def _add(text: str) -> None:
+        if text not in found:
+            found.append(text)
+
+    def _walk(node: dict) -> None:
+        node_type = node.get("node_type")
+        if node_type == "MANUAL_APPROVAL":
+            _add(_manual_node_text(node))
+            return
+        if node_type in {"OR", "AT_LEAST_N"}:
+            node_eval = evaluate_ast(
+                node,
+                eval_taken,
+                allow_in_progress=allow_in_progress,
+                course_credits=course_credits,
+                default_credits=default_credits,
+            )
+            if node_eval["satisfied"]:
+                return
+            for child in node.get("children", []):
+                if node_type == "AT_LEAST_N":
+                    child_eval = evaluate_ast(
+                        child,
+                        eval_taken,
+                        allow_in_progress=allow_in_progress,
+                        course_credits=course_credits,
+                        default_credits=default_credits,
+                    )
+                    if child_eval["satisfied"]:
+                        continue
+                _walk(child)
+            return
+        if node_type == "AND":
+            for child in node.get("children", []):
+                _walk(child)
 
     _walk(ast)
     return found
@@ -152,12 +221,18 @@ def _extract_credits_and_lab(info: dict) -> tuple[float | None, bool]:
     credits_val: float | None = None
     raw_credits = info.get("Credits")
     if raw_credits is not None:
+        if isinstance(raw_credits, bool):
+            raise ValueError(f"Credits must be a finite non-negative number, got {raw_credits!r}")
         try:
             parsed = float(str(raw_credits).strip())
-            if parsed > 0:
-                credits_val = parsed
         except (TypeError, ValueError):
-            credits_val = None
+            parsed = None
+        if parsed is not None:
+            if not math.isfinite(parsed) or parsed < 0.0:
+                raise ValueError(
+                    f"Credits must be a finite non-negative number, got {raw_credits!r}"
+                )
+            credits_val = parsed
 
     has_lab = False
     raw_sched = info.get("Schedule")
@@ -187,12 +262,17 @@ class CorpusCatalog:
         self._raw_prereqs = dict(raw_prereqs)
         self._asts = {k: copy.deepcopy(v) for k, v in asts.items()}
         self._course_credits = {
-            normalize_course_code(k): float(v)
+            normalize_course_code(k): _validate_credit_value(v, f"Credits for {k}")
             for k, v in (course_credits or {}).items()
         }
         self._lab_courses = lab_courses
         self._warnings = list(warnings or [])
         self.known_courses: frozenset[str] = frozenset(self._raw_prereqs.keys())
+
+    @property
+    def course_credits(self) -> dict[str, float]:
+        """Return a copy of the catalog's extracted per-course credit map."""
+        return dict(self._course_credits)
 
     @property
     def lab_courses(self) -> frozenset[str] | None:
@@ -225,6 +305,9 @@ class CorpusCatalog:
 
         for raw_code, info in sorted(catalog.items()):
             code = normalize_course_code(raw_code)
+            if code in raw_prereqs:
+                raise ValueError(f"Duplicate course code after normalization: {code!r}")
+            parsed_code = parse_course_code(code)
             if isinstance(info, dict):
                 raw = info.get("Prerequisites", "N/A")
                 raw_str = raw if isinstance(raw, str) else "N/A"
@@ -233,7 +316,7 @@ class CorpusCatalog:
                 cr_val, has_lab = _extract_credits_and_lab(info)
                 if cr_val is not None:
                     extracted_credits[code] = cr_val
-                if has_lab:
+                if has_lab and parsed_code is not None and not parsed_code[2]:
                     lab_courses.add(code)
             else:
                 raw_str = "N/A"
@@ -241,7 +324,10 @@ class CorpusCatalog:
 
         if course_credits:
             for raw_code, cr in course_credits.items():
-                extracted_credits[normalize_course_code(raw_code)] = float(cr)
+                norm_code = normalize_course_code(raw_code)
+                extracted_credits[norm_code] = _validate_credit_value(
+                    cr, f"Credits for {norm_code}"
+                )
 
         known = frozenset(raw_prereqs.keys())
         parse_cache: dict[tuple[str, str | None], tuple[dict, list[dict]]] = {}
@@ -304,15 +390,17 @@ class CorpusCatalog:
         return self._raw_prereqs.get(normalize_course_code(course_code))
 
     def get_credits(self, course_code: str, *, default_credits: float = 3.0) -> float:
-        """Return course credit weight (0.0 for 000-level preparatory courses)."""
+        """Return course credit weight (0.0 for malformed or 000-level preparatory courses)."""
+        default_val = _validate_credit_value(default_credits, "default_credits")
         code = normalize_course_code(course_code)
-        if is_preparatory_course(code):
+        parsed = parse_course_code(code)
+        if parsed is None or parsed[2]:
             return 0.0
         if code in self._course_credits:
             return self._course_credits[code]
         if code in KNOWN_ARTS_SCIENCE_NON_THREE_CREDITS:
             return KNOWN_ARTS_SCIENCE_NON_THREE_CREDITS[code]
-        return float(default_credits)
+        return default_val
 
     def can_take(
         self,
@@ -325,6 +413,7 @@ class CorpusCatalog:
         strict_catalog: bool = True,
     ) -> dict:
         """Evaluate whether a student can take `course_code` given `taken` courses/grades."""
+        default_val = _validate_credit_value(default_credits, "default_credits")
         code = normalize_course_code(course_code)
         taken_norm = normalize_transcript(taken)
         taken_grade = taken_norm.get(code)
@@ -355,37 +444,43 @@ class CorpusCatalog:
         raw_prereq = self._raw_prereqs[code]
         explicit_checks = collect_course_check_codes(ast)
         caller_credits = (
-            {normalize_course_code(k): float(v) for k, v in course_credits.items()}
+            {
+                normalize_course_code(k): _validate_credit_value(v, f"Credits for {k}")
+                for k, v in course_credits.items()
+            }
             if course_credits
             else {}
         )
 
-        if strict_catalog:
-            eval_taken = {
-                k: v
-                for k, v in taken_norm.items()
-                if k in self.known_courses or k in explicit_checks
-            }
-        else:
-            eval_taken = dict(taken_norm)
+        # A course may never satisfy its own prerequisite (including wildcard checks).
+        eval_taken = {
+            k: v
+            for k, v in taken_norm.items()
+            if k != code
+            and (not strict_catalog or k in self.known_courses or k in explicit_checks)
+        }
 
         eff_credits: dict[str, float] = {}
         for k in eval_taken:
-            if is_preparatory_course(k) or (strict_catalog and k not in self.known_courses):
+            parsed_k = parse_course_code(k)
+            if (
+                parsed_k is None
+                or parsed_k[2]
+                or (strict_catalog and k not in self.known_courses)
+            ):
                 eff_credits[k] = 0.0
             elif k in caller_credits:
                 eff_credits[k] = caller_credits[k]
             else:
-                eff_credits[k] = self.get_credits(k, default_credits=default_credits)
+                eff_credits[k] = self.get_credits(k, default_credits=default_val)
 
         eval_res = evaluate_ast(
             ast,
             eval_taken,
             allow_in_progress=allow_in_progress,
             course_credits=eff_credits,
-            default_credits=default_credits,
+            default_credits=default_val,
         )
-        manual_texts = collect_manual_texts(ast)
         in_progress = list(eval_res.get("in_progress", []))
 
         if eval_res["satisfied"]:
@@ -395,29 +490,37 @@ class CorpusCatalog:
             manual_only_blocker = False
             manual_requirements: list[str] = []
             reason = eval_res["reason"]
-        elif manual_texts:
-            status = STATUS_CHECK_MANUALLY
-            eligible = False
-            check_manually = True
-            relaxed_ast = _replace_manual_with_none(ast)
-            manual_only_blocker = bool(
-                evaluate_ast(
-                    relaxed_ast,
-                    eval_taken,
-                    allow_in_progress=allow_in_progress,
-                    course_credits=eff_credits,
-                    default_credits=default_credits,
-                )["satisfied"]
-            )
-            manual_requirements = manual_texts
-            reason = f"Check manually: {eval_res['reason']}"
         else:
-            status = STATUS_INELIGIBLE
-            eligible = False
-            check_manually = False
-            manual_only_blocker = False
-            manual_requirements = []
-            reason = eval_res["reason"]
+            manual_texts = collect_unsatisfied_manual_texts(
+                ast,
+                eval_taken,
+                allow_in_progress=allow_in_progress,
+                course_credits=eff_credits,
+                default_credits=default_val,
+            )
+            if manual_texts:
+                status = STATUS_CHECK_MANUALLY
+                eligible = False
+                check_manually = True
+                relaxed_ast = _replace_manual_with_none(ast)
+                manual_only_blocker = bool(
+                    evaluate_ast(
+                        relaxed_ast,
+                        eval_taken,
+                        allow_in_progress=allow_in_progress,
+                        course_credits=eff_credits,
+                        default_credits=default_val,
+                    )["satisfied"]
+                )
+                manual_requirements = manual_texts
+                reason = f"Check manually: {eval_res['reason']}"
+            else:
+                status = STATUS_INELIGIBLE
+                eligible = False
+                check_manually = False
+                manual_only_blocker = False
+                manual_requirements = []
+                reason = eval_res["reason"]
 
         return {
             "course_code": code,
@@ -461,18 +564,20 @@ class CorpusCatalog:
             else None
         )
 
-        if candidates is not None:
-            candidate_codes = sorted({normalize_course_code(c) for c in candidates})
-        else:
-            candidate_codes = []
-            for code in sorted(self.known_courses):
-                parsed = parse_course_code(code)
-                if exclude_preparatory and parsed and parsed[2]:
+        raw_pool = (
+            sorted({normalize_course_code(c) for c in candidates})
+            if candidates is not None
+            else sorted(self.known_courses)
+        )
+        candidate_codes: list[str] = []
+        for code in raw_pool:
+            parsed = parse_course_code(code)
+            if exclude_preparatory and parsed and parsed[2]:
+                continue
+            if dept_filter is not None:
+                if not parsed or parsed[0] not in dept_filter:
                     continue
-                if dept_filter is not None:
-                    if not parsed or parsed[0] not in dept_filter:
-                        continue
-                candidate_codes.append(code)
+            candidate_codes.append(code)
 
         eligible: list[dict] = []
         check_manually: list[dict] = []
@@ -481,8 +586,6 @@ class CorpusCatalog:
         excluded_in_progress: list[str] = []
 
         for code in candidate_codes:
-            if candidates is not None and exclude_preparatory and is_preparatory_course(code):
-                continue
             grade = taken_norm.get(code)
             if exclude_taken and grade in EARNED_GRADES:
                 excluded_completed.append(code)

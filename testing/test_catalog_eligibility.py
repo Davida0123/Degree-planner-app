@@ -111,6 +111,36 @@ class TestCorpusLoadingAndCaching:
         assert cat.get_credits("BIOL 030") == 0.0
         assert cat.lab_courses == frozenset({"BIOL 107", "ANTH 396"})
 
+    def test_from_catalog_rejects_duplicate_normalized_keys_and_bad_credits(self):
+        with pytest.raises(ValueError, match="Duplicate course code"):
+            CorpusCatalog.from_catalog(
+                {
+                    "cmpt 101": {"Prerequisites": "N/A"},
+                    "CMPT  101": {"Prerequisites": "N/A"},
+                }
+            )
+
+        zero_cat = CorpusCatalog.from_catalog(
+            {
+                "CMPT 101": {"Prerequisites": "N/A", "Credits": "0", "Schedule": "(1-0-0)"},
+                "BIOL 030": {"Prerequisites": "N/A", "Credits": "5", "Schedule": "(5-3-0)"},
+            }
+        )
+        assert zero_cat.get_credits("CMPT 101") == 0.0
+        assert zero_cat.course_credits == {"CMPT 101": 0.0, "BIOL 030": 5.0}
+        # 000-level preparatory course with lab hours must NOT enter lab_courses
+        assert zero_cat.lab_courses == frozenset()
+        assert zero_cat.get_credits("NOT A CODE") == 0.0
+
+        for bad_cr in ("-3", "nan", "inf", True):
+            with pytest.raises(ValueError, match="Credits must be"):
+                CorpusCatalog.from_catalog(
+                    {"CMPT 101": {"Prerequisites": "N/A", "Credits": bad_cr}}
+                )
+
+        with pytest.raises(ValueError, match="default_credits"):
+            zero_cat.get_credits("MATH 114", default_credits=-1.0)
+
 
 class TestCanTakeManualAndFailClosed:
     def test_unknown_course_fails_closed(self):
@@ -198,18 +228,71 @@ class TestCanTakeManualAndFailClosed:
         assert res_310["check_manually"] is False
         assert res_310["manual_requirements"] == []
 
-    def test_empty_raw_text_manual_approval_fails_closed(self):
-        custom = CorpusCatalog(
-            raw_prereqs={"TEST 499": ""},
-            asts={"TEST 499": {"node_type": "MANUAL_APPROVAL", "raw_text": ""}},
+    def test_empty_or_none_raw_text_manual_approval_fails_closed(self):
+        for bad_raw in ("", "   ", None):
+            custom = CorpusCatalog(
+                raw_prereqs={"TEST 499": ""},
+                asts={"TEST 499": {"node_type": "MANUAL_APPROVAL", "raw_text": bad_raw}},
+            )
+            res = custom.can_take("TEST 499", {})
+            assert res["status"] == STATUS_CHECK_MANUALLY
+            assert res["display_status"] == "check manually"
+            assert res["eligible"] is False
+            assert res["check_manually"] is True
+            assert res["manual_only_blocker"] is True
+            assert res["manual_requirements"] == ["Manual approval required"]
+
+    def test_satisfied_or_manual_child_does_not_mask_missing_and_sibling(self):
+        cat = load_corpus_catalog()
+        # EASC 323: AND(EASC 101, EASC 102, OR(CHEM 102, manual, manual))
+        easc_missing = cat.can_take("EASC 323", {"CHEM 102": "A"})
+        assert easc_missing["status"] == STATUS_INELIGIBLE
+        assert easc_missing["eligible"] is False
+        assert easc_missing["manual_requirements"] == []
+
+        easc_manual = cat.can_take("EASC 323", {"EASC 101": "A", "EASC 102": "A"})
+        assert easc_manual["status"] == STATUS_CHECK_MANUALLY
+        assert easc_manual["eligible"] is False
+        assert easc_manual["manual_only_blocker"] is True
+        assert easc_manual["manual_requirements"]
+
+        # POLS 490: AND(POLS 200..264, OR(POLS 244, POLS 265, manual))
+        pols_missing = cat.can_take("POLS 490", {"POLS 244": "A"})
+        assert pols_missing["status"] == STATUS_INELIGIBLE
+        assert pols_missing["manual_requirements"] == []
+
+    def test_course_cannot_self_satisfy_own_prerequisites(self):
+        cat = load_corpus_catalog()
+        # Explicit repros: CMPT 230 and AGAD 229
+        ip_self = cat.can_take("CMPT 230", {"CMPT 230": "IP"}, allow_in_progress=True)
+        assert ip_self["eligible"] is False
+        assert ip_self["status"] == STATUS_INELIGIBLE
+
+        done_self = cat.can_take("CMPT 230", {"CMPT 230": "C-"})
+        assert done_self["eligible"] is False
+        assert done_self["status"] == STATUS_INELIGIBLE
+        assert done_self["already_completed"] is True
+
+        # AGAD 229 requires 30 credits + consent; 27 other credits + AGAD 229 IP must stay < 30
+        other_27 = {f"CMPT {101}": "A", "CMPT 103": "A", "MATH 114": "A", "MATH 120": "A", "STAT 151": "A", "ENGL 102": "A", "ENGL 103": "A", "PHIL 100": "A", "HIST 100": "A"}
+        agad_self = cat.can_take(
+            "AGAD 229",
+            {**other_27, "AGAD 229": "IP"},
+            allow_in_progress=True,
         )
-        res = custom.can_take("TEST 499", {})
-        assert res["status"] == STATUS_CHECK_MANUALLY
-        assert res["display_status"] == "check manually"
-        assert res["eligible"] is False
-        assert res["check_manually"] is True
-        assert res["manual_only_blocker"] is True
-        assert res["manual_requirements"] == ["Manual approval required"]
+        assert agad_self["eligible"] is False
+        assert agad_self["status"] == STATUS_CHECK_MANUALLY
+        assert agad_self["manual_only_blocker"] is False
+
+        # Corpus-wide gate: no non-NONE course may ever self-satisfy under A+ or IP
+        for code in sorted(cat.known_courses):
+            ast = cat.get_ast(code)
+            if not ast or ast.get("node_type") == "NONE":
+                continue
+            res_ap = cat.can_take(code, {code: "A+"}, allow_in_progress=False)
+            assert res_ap["eligible"] is False, f"{code} self-satisfied with A+"
+            res_ip = cat.can_take(code, {code: "IP"}, allow_in_progress=True)
+            assert res_ip["eligible"] is False, f"{code} self-satisfied with IP"
 
     def test_corpus_wide_manual_approval_safety_gate(self):
         cat = load_corpus_catalog()
@@ -363,3 +446,17 @@ class TestEligibleNext:
         assert not any(is_preparatory_course(code) for code in all_codes)
         # Ensure corpus path constant matches fixture
         assert load_corpus(DEFAULT_CORPUS_PATH)["stats"]["total_courses"] == 2195
+
+    def test_eligible_next_honors_departments_with_explicit_candidates(self):
+        cat = load_corpus_catalog()
+        res = cat.eligible_next(
+            {},
+            candidates=["CMPT 101", "ENGL 102", "MATH 030-1"],
+            departments=["CMPT"],
+        )
+        codes = [
+            r["course_code"]
+            for bucket in ("eligible", "check_manually", "ineligible")
+            for r in res[bucket]
+        ]
+        assert codes == ["CMPT 101"]
