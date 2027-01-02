@@ -1,0 +1,484 @@
+"""Tests for degree.model and degree.programs (MacEwan 120-credit BSc CS)."""
+
+from __future__ import annotations
+
+import pytest
+
+from degree.catalog import load_corpus_catalog
+from degree.model import evaluate_degree
+from degree.programs import (
+    AVAILABLE_CS_STREAMS,
+    VERIFIED_LAB_BIOL_EASC,
+    VERIFIED_LAB_CHEM_PHYS,
+    get_bsc_cs_degree,
+)
+
+
+def _graduation_transcript() -> dict[str, str]:
+    """40-course (120-credit) MacEwan BSc CS General Stream graduating transcript."""
+    return {
+        # CMPT: 16 courses (48 cr; 15 senior, 6 at 300/400, 2 at 400)
+        "CMPT 103": "A-",
+        "CMPT 200": "B+",
+        "CMPT 201": "B+",
+        "CMPT 204": "B",
+        "CMPT 220": "A-",
+        "CMPT 229": "B+",
+        "CMPT 250": "A",
+        "CMPT 272": "B",
+        "CMPT 280": "A-",
+        "CMPT 291": "A",
+        "CMPT 305": "B+",
+        "CMPT 360": "B",
+        "CMPT 361": "B+",
+        "CMPT 395": "A-",
+        "CMPT 491": "A-",
+        "CMPT 496": "A",
+        # Supporting + Science: 10 courses (30 cr; 7 junior)
+        "MATH 114": "B",
+        "MATH 120": "B+",
+        "MATH 200": "B",
+        "MATH 214": "B-",
+        "STAT 151": "A-",
+        "STAT 265": "B",
+        "BIOL 107": "B-",
+        "EASC 101": "B",
+        "CHEM 101": "C+",
+        "PHYS 124": "B-",
+        # Breadth non-science: 6 courses (18 cr; 6 junior)
+        "ENGL 102": "B+",
+        "ENGL 103": "B",
+        "PSYC 104": "A-",
+        "PSYC 105": "B+",
+        "PHIL 100": "B+",
+        "HIST 100": "B",
+        # Senior electives: 8 courses (24 cr)
+        "PHIL 200": "B",
+        "PHIL 201": "B+",
+        "HIST 204": "B",
+        "HIST 205": "A-",
+        "SOCI 201": "B+",
+        "ECON 212": "B",
+        "ANTH 206": "B+",
+        "POLS 200": "B",
+    }
+
+
+def _by_id(report: dict) -> dict[str, dict]:
+    return {r["id"]: r for r in report["requirements"]}
+
+
+class TestTranscriptClassification:
+    def test_earned_not_earned_invalid_preparatory_unknown_and_ip(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        taken = {
+            "CMPT 103": "C-",
+            "CMPT 200": "CR",
+            "CMPT 201": "TR",
+            "CMPT 204": "F",
+            "CMPT 220": "W",
+            "CMPT 229": "NC",
+            "CMPT 230": "NCR",
+            "CMPT 250": "AU",
+            "CMPT 272": "AW",
+            "CMPT 280": "IN",
+            "CMPT 291": "IP",
+            "MATH 114": "D-",
+            "MATH 120": "PASS",
+            "STAT 151": "",
+            "MATH 030-1": "A",
+            "BIOL 030": "B",
+            "ENGL 030-1": "A",
+            "FAKE 101": "A",
+        }
+        report = evaluate_degree(spec, taken, known_courses=cat.known_courses)
+        t = report["taken"]
+        assert set(t["completed"]) == {"CMPT 103", "CMPT 200", "CMPT 201"}
+        assert set(t["not_earned"]) == {
+            "CMPT 204",
+            "CMPT 220",
+            "CMPT 229",
+            "CMPT 230",
+            "CMPT 250",
+            "CMPT 272",
+            "CMPT 280",
+        }
+        assert set(t["in_progress"]) == {"CMPT 291"}
+        assert set(t["invalid_grades"]) == {"MATH 114", "MATH 120", "STAT 151"}
+        assert set(t["preparatory"]) == {"MATH 030-1", "BIOL 030", "ENGL 030-1"}
+        assert set(t["unknown_courses"]) == {"FAKE 101"}
+        assert report["credits"]["applicable"] == 9.0
+        assert report["credits"]["in_progress"] == 3.0
+
+        # Conditional in-progress credits
+        cond = evaluate_degree(
+            spec,
+            taken,
+            known_courses=cat.known_courses,
+            include_in_progress=True,
+        )
+        assert cond["credits"]["applicable"] == 12.0
+
+        # Opt-in allow_unknown_courses permits FAKE 101
+        allowed = evaluate_degree(
+            spec,
+            taken,
+            known_courses=cat.known_courses,
+            allow_unknown_courses=True,
+        )
+        assert "FAKE 101" not in allowed["taken"]["unknown_courses"]
+        assert allowed["credits"]["applicable"] == 12.0
+
+
+class TestMutualExclusions:
+    def test_mutual_exclusion_pairs_count_only_primary_course(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        taken = {
+            "CMPT 340": "B",
+            "MATH 335": "A",
+            "STAT 151": "B+",
+            "STAT 161": "A",
+            "CMPT 250": "B",
+            "DESN 240": "A",
+            "DESN 242": "A",
+            "CHEM 101": "B",
+            "CHME 103": "A",
+            "CHEM 102": "B",
+            "CHME 105": "A",
+        }
+        report = evaluate_degree(spec, taken, known_courses=cat.known_courses)
+        completed = set(report["taken"]["completed"])
+        excluded = set(report["taken"]["excluded_duplicates"])
+        assert completed == {"CMPT 340", "STAT 151", "CMPT 250", "CHEM 101", "CHEM 102"}
+        assert excluded == {"MATH 335", "STAT 161", "DESN 240", "DESN 242", "CHME 103", "CHME 105"}
+        assert report["credits"]["applicable"] == 15.0
+
+    def test_desn_240_and_242_both_count_without_cmpt_250(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        taken = {"DESN 240": "B", "DESN 242": "B+"}
+        report = evaluate_degree(spec, taken, known_courses=cat.known_courses)
+        assert set(report["taken"]["completed"]) == {"DESN 240", "DESN 242"}
+        assert report["taken"]["excluded_duplicates"] == []
+        assert report["credits"]["applicable"] == 6.0
+
+
+class TestCreditCaps:
+    def test_junior_100_level_cap_48(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        # 18 distinct 100-level courses (54 cr) + 22 senior courses (66 cr) = 120 raw, 114 applicable
+        junior_18 = [
+            "CMPT 103", "MATH 114", "MATH 120", "STAT 151",
+            "BIOL 107", "EASC 101", "CHEM 101", "PHYS 124",
+            "ENGL 102", "ENGL 103", "PSYC 104", "PSYC 105",
+            "PHIL 100", "HIST 100", "SOCI 100", "ANTH 101",
+            "ECON 101", "POLS 101",
+        ]
+        senior_22 = [
+            "CMPT 200", "CMPT 201", "CMPT 204", "CMPT 220", "CMPT 229",
+            "CMPT 250", "CMPT 272", "CMPT 280", "CMPT 291", "CMPT 305",
+            "CMPT 360", "CMPT 361", "CMPT 395", "CMPT 491", "CMPT 496",
+            "MATH 200", "MATH 214", "STAT 265", "PHIL 200", "HIST 204",
+            "SOCI 201", "ECON 212",
+        ]
+        taken = {c: "B+" for c in junior_18 + senior_22}
+        report = evaluate_degree(spec, taken, known_courses=cat.known_courses)
+        assert report["credits"]["raw_earned"] == 120.0
+        assert report["credits"]["applicable"] == 114.0
+        assert report["credits"]["capped_excess"] == 6.0
+        assert report["credits"]["remaining"] == 6.0
+        assert report["degree_complete"] is False
+
+    def test_major_cmpt_cap_60(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        cmpt_22 = [
+            "CMPT 103", "CMPT 200", "CMPT 201", "CMPT 204", "CMPT 220",
+            "CMPT 229", "CMPT 230", "CMPT 250", "CMPT 272", "CMPT 280",
+            "CMPT 291", "CMPT 304", "CMPT 305", "CMPT 306", "CMPT 310",
+            "CMPT 311", "CMPT 312", "CMPT 315", "CMPT 330", "CMPT 395",
+            "CMPT 491", "CMPT 496",
+        ]
+        non_cmpt_18 = [
+            "MATH 114", "MATH 120", "STAT 151", "BIOL 107", "EASC 101",
+            "CHEM 101", "PHYS 124", "ENGL 102", "ENGL 103", "PSYC 104",
+            "PSYC 105", "PHIL 100", "HIST 100", "PHIL 200", "HIST 204",
+            "SOCI 201", "ECON 212", "ANTH 206",
+        ]
+        taken = {c: "B+" for c in cmpt_22 + non_cmpt_18}
+        report = evaluate_degree(spec, taken, known_courses=cat.known_courses)
+        assert report["credits"]["raw_earned"] == 120.0
+        assert report["credits"]["applicable"] == 114.0
+        assert report["credits"]["capped_excess"] == 6.0
+        assert report["credits"]["remaining"] == 6.0
+        assert report["degree_complete"] is False
+
+    def test_overlapping_junior_and_major_caps_do_not_double_penalize(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        # 18 junior (including CMPT 101 + CMPT 103 = 6 cr in JM intersection) + 20 senior CMPT = 22 CMPT total
+        # Uncapped: 18 junior (54 cr, +6 over 48), 22 CMPT (66 cr, +6 over 60), 0 TR.
+        # Dropping CMPT 101 + CMPT 103 (6 cr from JM) satisfies BOTH caps simultaneously!
+        # So optimal applicable = 18*3 + 20*3 - 6 = 108.0 (NOT 102.0!).
+        junior_18 = [
+            "CMPT 101", "CMPT 103", "MATH 114", "MATH 120", "STAT 151",
+            "BIOL 107", "EASC 101", "CHEM 101", "PHYS 124", "ENGL 102",
+            "ENGL 103", "PSYC 104", "PSYC 105", "PHIL 100", "HIST 100",
+            "SOCI 100", "ANTH 101", "ECON 101",
+        ]
+        senior_cmpt_20 = [
+            "CMPT 200", "CMPT 201", "CMPT 204", "CMPT 220", "CMPT 229",
+            "CMPT 230", "CMPT 250", "CMPT 272", "CMPT 280", "CMPT 291",
+            "CMPT 304", "CMPT 305", "CMPT 306", "CMPT 310", "CMPT 311",
+            "CMPT 312", "CMPT 315", "CMPT 330", "CMPT 395", "CMPT 496",
+        ]
+        taken = {c: "B+" for c in junior_18 + senior_cmpt_20}
+        report = evaluate_degree(spec, taken, known_courses=cat.known_courses)
+        assert report["credits"]["raw_earned"] == 114.0
+        assert report["credits"]["applicable"] == 108.0
+        assert report["credits"]["capped_excess"] == 6.0
+
+    def test_transfer_credit_cap_60(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        taken = _graduation_transcript()
+        codes = sorted(taken.keys())
+        # Mark 21 courses (63 cr) as TR, leaving 19 MacEwan courses (57 cr)
+        for code in codes[:21]:
+            taken[code] = "TR"
+        report = evaluate_degree(spec, taken, known_courses=cat.known_courses)
+        assert report["credits"]["raw_earned"] == 120.0
+        assert report["credits"]["transfer_earned"] == 63.0
+        assert report["credits"]["applicable"] == 117.0
+        assert report["credits"]["capped_excess"] == 3.0
+        assert report["credits"]["remaining"] == 3.0
+        assert report["degree_complete"] is False
+
+    def test_independent_study_cap_9_toward_major_minimums(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        taken = {
+            "CMPT 398": "A",
+            "CMPT 496": "A",
+            "CMPT 498": "A",
+        }
+        # Give each 4.0 cr -> 12.0 raw independent study credits, capped at 9.0 toward major minimums
+        credits = {"CMPT 398": 4.0, "CMPT 496": 4.0, "CMPT 498": 4.0}
+        report = evaluate_degree(
+            spec,
+            taken,
+            known_courses=cat.known_courses,
+            course_credits=credits,
+        )
+        reqs = _by_id(report)
+        assert reqs["major_total_cmpt"]["earned_credits"] == 9.0
+        assert reqs["major_senior_cmpt"]["earned_credits"] == 9.0
+
+
+class TestBreadthAndDisjointness:
+    def test_english_breadth_disjoint_and_exclusions(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+
+        only_102 = _by_id(evaluate_degree(spec, {"ENGL 102": "B"}, known_courses=cat.known_courses))
+        assert only_102["breadth_english_102"]["satisfied"] is True
+        assert only_102["breadth_english_additional"]["earned_credits"] == 0.0
+        assert only_102["breadth_english_additional"]["satisfied"] is False
+
+        with_excluded = _by_id(
+            evaluate_degree(
+                spec,
+                {"ENGL 102": "B", "ENGL 108": "A", "ENGL 111": "A", "ENGL 211": "A"},
+                known_courses=cat.known_courses,
+                allow_unknown_courses=True,
+            )
+        )
+        assert with_excluded["breadth_english_additional"]["earned_credits"] == 0.0
+
+        complete = _by_id(
+            evaluate_degree(
+                spec,
+                {"ENGL 102": "B", "ENGL 103": "B+"},
+                known_courses=cat.known_courses,
+            )
+        )
+        assert complete["breadth_english_102"]["satisfied"] is True
+        assert complete["breadth_english_additional"]["satisfied"] is True
+
+    def test_science_lab_breadth_rejects_non_lab_and_accepts_verified_labs(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+
+        non_labs = _by_id(
+            evaluate_degree(
+                spec,
+                {
+                    "BIOL 101": "A",
+                    "BIOL 102": "A",
+                    "BIOL 103": "A",
+                    "EASC 206": "A",
+                    "PHYS 200": "A",
+                    "CHEM 364": "A",
+                },
+                known_courses=cat.known_courses,
+            )
+        )
+        assert non_labs["breadth_bio_easc"]["earned_credits"] == 0.0
+        assert non_labs["breadth_chem_phys"]["earned_credits"] == 0.0
+
+        assert "BIOL 107" in VERIFIED_LAB_BIOL_EASC
+        assert "EASC 101" in VERIFIED_LAB_BIOL_EASC
+        assert "CHEM 101" in VERIFIED_LAB_CHEM_PHYS
+        assert "PHYS 124" in VERIFIED_LAB_CHEM_PHYS
+
+        labs = _by_id(
+            evaluate_degree(
+                spec,
+                {
+                    "BIOL 107": "B",
+                    "EASC 101": "B",
+                    "CHEM 101": "B",
+                    "PHYS 124": "B",
+                },
+                known_courses=cat.known_courses,
+            )
+        )
+        assert labs["breadth_bio_easc"]["earned_credits"] == 6.0
+        assert labs["breadth_bio_easc"]["satisfied"] is True
+        assert labs["breadth_chem_phys"]["earned_credits"] == 6.0
+        assert labs["breadth_chem_phys"]["satisfied"] is True
+
+    def test_math_breadth_disjoint_and_exclusions(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+
+        only_114 = _by_id(evaluate_degree(spec, {"MATH 114": "B"}, known_courses=cat.known_courses))
+        assert only_114["breadth_math_core"]["satisfied"] is True
+        assert only_114["breadth_math_additional"]["earned_credits"] == 0.0
+
+        with_excl = _by_id(
+            evaluate_degree(
+                spec,
+                {"MATH 114": "B", "CMPT 104": "A", "MATH 160": "A"},
+                known_courses=cat.known_courses,
+            )
+        )
+        assert with_excl["breadth_math_additional"]["earned_credits"] == 0.0
+
+        valid = _by_id(
+            evaluate_degree(
+                spec,
+                {"MATH 114": "B", "CMPT 103": "B"},
+                known_courses=cat.known_courses,
+            )
+        )
+        assert valid["breadth_math_core"]["satisfied"] is True
+        assert valid["breadth_math_additional"]["satisfied"] is True
+
+        no_core = _by_id(
+            evaluate_degree(
+                spec,
+                {"CMPT 103": "B", "STAT 151": "B"},
+                known_courses=cat.known_courses,
+            )
+        )
+        assert no_core["breadth_math_core"]["satisfied"] is False
+        assert no_core["breadth_math_additional"]["earned_credits"] == 6.0
+        assert no_core["breadth_math_additional"]["remaining_credits"] == 0.0
+        assert no_core["breadth_math_additional"]["allocated_courses"] == ["CMPT 103"]
+        assert no_core["breadth_math_additional"]["satisfied"] is True
+
+    def test_social_science_and_humanities_breadth(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        reqs = _by_id(
+            evaluate_degree(
+                spec,
+                {"PSYC 104": "B", "ECON 101": "B", "PHIL 100": "B", "HIST 100": "B"},
+                known_courses=cat.known_courses,
+            )
+        )
+        assert reqs["breadth_social_science"]["satisfied"] is True
+        assert reqs["breadth_humanities"]["satisfied"] is True
+
+        wrong = _by_id(
+            evaluate_degree(
+                spec,
+                {"CMPT 103": "A", "MATH 114": "A"},
+                known_courses=cat.known_courses,
+            )
+        )
+        assert wrong["breadth_social_science"]["earned_credits"] == 0.0
+        assert wrong["breadth_humanities"]["earned_credits"] == 0.0
+
+
+class TestScienceGpaGraduationAndStreams:
+    def test_gpa_checks_and_psyc_conservative_exclusion(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+
+        # All D (1.0 GPA) across 120 cr fails both GPA requirements
+        all_d = {k: "D" for k in _graduation_transcript()}
+        rep_d = evaluate_degree(spec, all_d, known_courses=cat.known_courses)
+        assert rep_d["gpa"]["overall"] == pytest.approx(1.0)
+        assert rep_d["gpa"]["major"] == pytest.approx(1.0)
+        assert rep_d["gpa"]["overall_satisfied"] is False
+        assert rep_d["gpa"]["major_satisfied"] is False
+        assert rep_d["degree_complete"] is False
+
+        # Low major GPA (C- = 1.7) with high overall GPA fails major_gpa only
+        low_major = _graduation_transcript()
+        for k in list(low_major):
+            if k.startswith("CMPT "):
+                low_major[k] = "C-"
+            else:
+                low_major[k] = "A"
+        rep_lm = evaluate_degree(spec, low_major, known_courses=cat.known_courses)
+        assert rep_lm["gpa"]["overall_satisfied"] is True
+        assert rep_lm["gpa"]["major"] == pytest.approx(1.7)
+        assert rep_lm["gpa"]["major_satisfied"] is False
+        assert rep_lm["degree_complete"] is False
+
+        # CR/TR only -> GPA is None -> fails closed
+        cr_only = {k: "CR" for k in _graduation_transcript()}
+        rep_cr = evaluate_degree(spec, cr_only, known_courses=cat.known_courses)
+        assert rep_cr["gpa"]["overall"] is None
+        assert rep_cr["gpa"]["major"] is None
+        assert rep_cr["gpa"]["overall_satisfied"] is False
+        assert rep_cr["gpa"]["major_satisfied"] is False
+        assert rep_cr["degree_complete"] is False
+
+        # PSYC conservatively excluded from automatic Science credits
+        psyc_only = evaluate_degree(spec, {"PSYC 104": "A"}, known_courses=cat.known_courses)
+        assert psyc_only["credits"]["science_earned"] == 0.0
+        assert _by_id(psyc_only)["breadth_social_science"]["earned_credits"] == 3.0
+
+    def test_full_120_credit_graduation_fixture_completes(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        report = evaluate_degree(spec, _graduation_transcript(), known_courses=cat.known_courses)
+        assert report["credits"]["applicable"] == 120.0
+        assert report["credits"]["remaining"] == 0.0
+        assert report["credits"]["capped_excess"] == 0.0
+        assert report["credits"]["science_earned"] == 78.0
+        assert report["remaining"] == []
+        assert report["degree_complete"] is True
+
+    def test_all_four_streams_load_with_distinct_requirements(self):
+        assert set(AVAILABLE_CS_STREAMS) == {
+            "general",
+            "systems_security",
+            "databases_viz",
+            "gaming",
+        }
+        stream_rule_ids = {
+            stream: {r.id for r in get_bsc_cs_degree(stream).rules if r.group == "major_stream"}
+            for stream in AVAILABLE_CS_STREAMS
+        }
+        assert len({frozenset(ids) for ids in stream_rule_ids.values()}) == 4
+
+        with pytest.raises(ValueError, match="Unknown CS stream"):
+            get_bsc_cs_degree("quantum_magic")
