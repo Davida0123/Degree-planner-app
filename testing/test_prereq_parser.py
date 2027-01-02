@@ -3110,3 +3110,87 @@ def test_or_prose_course_code_guard_preserves_valid_branches():
     )
     assert evaluate_ast(ast_graded_rhs, {"CMPT 103": "C-"})["satisfied"] is True
     assert evaluate_ast(ast_graded_rhs, {"CMPT 103": "D"})["satisfied"] is False
+
+
+def test_disjoint_course_allocation_prevents_double_counting():
+    # P0964 (26 ENGL courses): ENGL 102 cannot double-count for 3 credits of ENGL
+    ast_engl = parse_prereq_to_ast(
+        "Minimum grades of C- in ENGL 102 and in three credits of university ENGL, "
+        "not including ENGL 108, ENGL 111, ENGL 199, or ENGL 211."
+    )
+    assert evaluate_ast(ast_engl, {"ENGL 102": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_engl, {"ENGL 102": "A", "ENGL 108": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_engl, {"ENGL 102": "C-", "ENGL 103": "C-"})["satisfied"] is True
+
+    # Strict & lenient IP on P0964
+    res_strict_ip = evaluate_ast(
+        ast_engl, {"ENGL 102": "A", "ENGL 103": "IP"}, allow_in_progress=False
+    )
+    assert res_strict_ip["satisfied"] is False
+    assert res_strict_ip["in_progress"] == ["ENGL 103"]
+    res_lenient_ip = evaluate_ast(
+        ast_engl, {"ENGL 102": "A", "ENGL 103": "IP"}, allow_in_progress=True
+    )
+    assert res_lenient_ip["satisfied"] is True
+    assert res_lenient_ip["in_progress"] == ["ENGL 103"]
+
+    # P0486 (BCSC 205): ENGL 102 cannot double-count for 3 credits of ENGL
+    ast_bcsc = parse_prereq_to_ast(
+        "ENGL 102 and either 3 credits of ENGL (not including ENGL 108, ENGL 111, or ENGL 211) "
+        "or any 100-200 level BCSC course."
+    )
+    assert evaluate_ast(ast_bcsc, {"ENGL 102": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_bcsc, {"ENGL 102": "D", "ENGL 103": "D"})["satisfied"] is True
+    assert evaluate_ast(ast_bcsc, {"ENGL 102": "D", "BCSC 100": "D"})["satisfied"] is True
+
+    # P0271 (ENGL 488): ENGL 288 cannot double-count for both OR branch and 9 credits of ENGL
+    ast_488 = parse_prereq_to_ast(
+        "A minimum grade of C- in one of ENGL 288 or BCSC 205 and in 9 credits of 200- or 300-level ENGL courses."
+    )
+    assert evaluate_ast(
+        ast_488, {"ENGL 288": "C-", "ENGL 205": "C-", "ENGL 206": "C-"}
+    )["satisfied"] is False
+    # Backtracking: picks BCSC 205 so ENGL 288 counts toward the 9 ENGL credits
+    assert evaluate_ast(
+        ast_488, {"ENGL 288": "A", "BCSC 205": "A", "ENGL 205": "A", "ENGL 206": "A"}
+    )["satisfied"] is True
+    # Prefers completed assignment over IP when both exist
+    res_488_pref = evaluate_ast(
+        ast_488,
+        {"ENGL 288": "A", "BCSC 205": "A", "ENGL 205": "A", "ENGL 206": "A", "ENGL 207": "IP"},
+        allow_in_progress=True,
+    )
+    assert res_488_pref["satisfied"] is True
+    assert res_488_pref["in_progress"] == []
+
+    # Template 044 duplicate-dept mutation: two 200-level CHEM courses require 2 distinct courses
+    ast_dup_lvl = parse_prereq_to_ast(
+        "Minimum grades of C- in a 200-level CHEM course and a 200-level CHEM course."
+    )
+    assert evaluate_ast(ast_dup_lvl, {"CHEM 201": "C-"})["satisfied"] is False
+    assert evaluate_ast(ast_dup_lvl, {"CHEM 201": "C-", "CHEM 202": "C-"})["satisfied"] is True
+
+    # Overlapping LEVEL_CHECK backtracking: CHEM/BIOL + CHEM
+    ast_overlap_lvl = logic(
+        "AND",
+        level_check(["CHEM", "BIOL"], 200, 299, 1, "C-"),
+        level_check(["CHEM"], 200, 299, 1, "C-"),
+    )
+    assert evaluate_ast(ast_overlap_lvl, {"CHEM 201": "C-"})["satisfied"] is False
+    assert evaluate_ast(ast_overlap_lvl, {"CHEM 201": "C-", "BIOL 201": "C-"})["satisfied"] is True
+
+    # Unscoped total credit check still counts all earned courses (including CMPT 200)
+    ast_unscoped_cr = parse_prereq_to_ast("CMPT 200 and 6 credits.")
+    assert evaluate_ast(ast_unscoped_cr, {"CMPT 200": "D", "ENGL 102": "D"})["satisfied"] is True
+    assert evaluate_ast(ast_unscoped_cr, {"CMPT 200": "D"})["satisfied"] is False
+
+    # AT_LEAST_N with overlapping scoped wildcard must allocate distinct courses
+    ast_aln_wc = at_least_n(
+        2,
+        course("CHEM 201", "C-"),
+        level_check(["CHEM"], 200, 299, 1, "C-"),
+        course("BIOL 201", "C-"),
+    )
+    assert evaluate_ast(ast_aln_wc, {"CHEM 201": "A"})["satisfied"] is False
+    assert evaluate_ast(ast_aln_wc, {"CHEM 201": "C-", "CHEM 202": "C-"})["satisfied"] is True
+    assert evaluate_ast(ast_aln_wc, {"CHEM 201": "C-", "BIOL 201": "C-"})["satisfied"] is True
