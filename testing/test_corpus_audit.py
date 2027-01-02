@@ -4,10 +4,13 @@ import pytest
 
 from ingest.corpus_audit import (
     CORPUS_SCHEMA_VERSION,
+    DEFAULT_AUDIT_PATH,
+    DEFAULT_CORPUS_PATH,
     abstract_template,
     audit_corpus,
     build_catalog_from_corpus,
     extract_corpus,
+    load_corpus,
     main,
     write_json,
 )
@@ -297,3 +300,98 @@ def test_cli_output_and_check_mode_in_tmp_path(tmp_path):
         main(["--corpus", str(corpus_path), "--output", str(audit_path), "--check"])
         == 1
     )
+
+
+def test_committed_golden_corpus_invariants():
+    corpus = load_corpus(DEFAULT_CORPUS_PATH)
+    assert corpus["schema_version"] == CORPUS_SCHEMA_VERSION
+    assert corpus["source"]["snapshot_date"] == "2026-08-11"
+    assert corpus["source"]["catalog_year"] == "2026-2027"
+    assert (
+        corpus["source"]["snapshot_sha256"]
+        == "5f87733f566ff9b16dfb523f7140bcbcb54d55b0f74cbfae18e4c571b560d1b0"
+    )
+    assert corpus["stats"] == {
+        "total_courses": 2195,
+        "na_courses": 561,
+        "non_na_courses": 1634,
+        "distinct_prereq_strings": 1229,
+    }
+
+    catalog = build_catalog_from_corpus(corpus)
+    assert len(catalog) == 2195
+    assert len(corpus["na_courses"]) == 561
+    assert corpus["na_courses"] == sorted(set(corpus["na_courses"]))
+
+    entries = corpus["entries"]
+    assert len(entries) == 1229
+    assert [e["id"] for e in entries] == [f"P{i:04d}" for i in range(1, 1230)]
+    raws = [e["raw"] for e in entries]
+    assert raws == sorted(set(raws))
+    assert sum(len(e["courses"]) for e in entries) == 1634
+
+    assert "\u00ad" in catalog["ECON 489"]["Prerequisites"]
+    assert "\u2013" in catalog["CHEM 380"]["Prerequisites"]
+    assert "\ua4f8" in catalog["ENGL 086"]["Prerequisites"]
+
+
+def test_committed_audit_matches_live_parser_without_catalog_file(
+    monkeypatch, tmp_path
+):
+    missing_catalog = tmp_path / "does_not_exist.json"
+    monkeypatch.setattr("ingest.corpus_audit.DEFAULT_CATALOG_PATH", missing_catalog)
+
+    corpus = load_corpus(DEFAULT_CORPUS_PATH)
+    live_report = audit_corpus(corpus)
+    committed_report = json.loads(DEFAULT_AUDIT_PATH.read_text(encoding="utf-8"))
+
+    assert live_report == committed_report
+    assert main(["--check"]) == 0
+
+    ds = committed_report["summary"]["distinct_strings"]
+    cc = committed_report["summary"]["catalog_courses"]
+    tp = committed_report["summary"]["templates"]
+
+    assert ds["total"] == 1229
+    assert ds["structured"] == 917
+    assert ds["manual_approval"] == 312
+    assert ds["manual_full"] == 84
+    assert ds["manual_partial"] == 228
+    assert ds["manual_approval_nodes"] == 414
+    assert ds["pct_structured"] == 74.61
+    assert ds["pct_manual_approval"] == 25.39
+    assert ds["override_hits"] == 1
+    assert ds["warning_counts"] == {
+        "AMBIGUOUS_PRECEDENCE": 82,
+        "HEURISTIC_ADJACENT_COURSES": 1,
+        "UNKNOWN_COURSE_CODE": 143,
+    }
+
+    assert cc["total_courses"] == 2195
+    assert cc["na_courses"] == 561
+    assert cc["non_na_courses"] == 1634
+    assert cc["pure_structured_asts"] == 1258
+    assert cc["courses_with_manual_approval"] == 376
+    assert cc["manual_approval_nodes"] == 479
+    assert cc["pct_structured"] == 76.99
+    assert cc["pct_manual_approval"] == 23.01
+    assert cc["override_hits"] == 1
+    assert cc["warning_counts"] == {
+        "AMBIGUOUS_PRECEDENCE": 90,
+        "HEURISTIC_ADJACENT_COURSES": 1,
+        "UNKNOWN_COURSE_CODE": 207,
+    }
+
+    assert tp["distinct_templates"] == 493
+    assert tp["structured_only_templates"] == 238
+    assert tp["manual_only_templates"] == 255
+    assert tp["mixed_templates"] == 0
+    assert tp["max_examples_per_template"] == 3
+
+    templates = committed_report["templates"]
+    assert len(templates) == 493
+    assert sum(t["count"] for t in templates) == 1229
+    assert sum(t["course_count"] for t in templates) == 1634
+    for row in templates:
+        assert 1 <= len(row["examples"]) <= 3
+        assert sum(row["result_classes"].values()) == row["count"]
