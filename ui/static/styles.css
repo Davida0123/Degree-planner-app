@@ -442,6 +442,10 @@ button:focus-visible {
   gap: 6px;
 }
 
+.panel-header h2.heading-inline {
+  display: inline;
+}
+
 .panel-meta {
   margin: 1px 0 0;
   font-size: 11px;
@@ -516,7 +520,14 @@ button:focus-visible {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  align-items: start;
+  align-items: stretch;
+}
+
+.panel-eligible,
+.panel-manual {
+  display: flex;
+  flex-direction: column;
+  height: 620px;
 }
 
 .filter-bar {
@@ -537,8 +548,13 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 520px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+}
+
+.collapsible-body.course-card-list {
+  max-height: 460px;
 }
 
 .course-card {
@@ -997,6 +1013,12 @@ button:focus-visible {
 
   .decision-grid {
     grid-template-columns: 1fr;
+  }
+
+  .panel-eligible,
+  .panel-manual {
+    height: auto;
+    max-height: 520px;
   }
 }
 
