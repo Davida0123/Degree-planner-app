@@ -217,6 +217,24 @@ def _replace_manual_with_none(node: dict | None) -> dict | None:
     return updated
 
 
+def _exclude_codes_from_wildcards(
+    node: dict | None,
+    extra_exclude: list[str],
+) -> dict | None:
+    if not node or not extra_exclude:
+        return node
+    updated = dict(node)
+    if node.get("node_type") in {"LEVEL_CHECK", "CREDIT_CHECK"}:
+        existing = [normalize_course_code(c) for c in node.get("exclude", [])]
+        updated["exclude"] = list(dict.fromkeys([*existing, *extra_exclude]))
+        return updated
+    if "children" in node:
+        updated["children"] = [
+            _exclude_codes_from_wildcards(c, extra_exclude) for c in node["children"]
+        ]
+    return updated
+
+
 def _extract_credits_and_lab(info: dict) -> tuple[float | None, bool]:
     credits_val: float | None = None
     raw_credits = info.get("Credits")
@@ -259,13 +277,37 @@ class CorpusCatalog:
         lab_courses: frozenset[str] | None = None,
         warnings: list[dict] | None = None,
     ) -> None:
-        self._raw_prereqs = dict(raw_prereqs)
-        self._asts = {k: copy.deepcopy(v) for k, v in asts.items()}
+        norm_raw_prereqs: dict[str, str] = {}
+        for raw_code, raw_str in raw_prereqs.items():
+            code = normalize_course_code(raw_code)
+            if code in norm_raw_prereqs:
+                raise ValueError(f"Duplicate course code after normalization: {code!r}")
+            norm_raw_prereqs[code] = raw_str
+
+        norm_asts: dict[str, dict] = {}
+        for raw_code, ast_val in asts.items():
+            code = normalize_course_code(raw_code)
+            if code in norm_asts:
+                raise ValueError(f"Duplicate course code in asts after normalization: {code!r}")
+            norm_asts[code] = copy.deepcopy(ast_val)
+
+        norm_labs: frozenset[str] | None = None
+        if lab_courses is not None:
+            clean_labs: set[str] = set()
+            for raw_code in lab_courses:
+                code = normalize_course_code(raw_code)
+                parsed = parse_course_code(code)
+                if parsed is not None and not parsed[2]:
+                    clean_labs.add(code)
+            norm_labs = frozenset(clean_labs)
+
+        self._raw_prereqs = norm_raw_prereqs
+        self._asts = norm_asts
         self._course_credits = {
             normalize_course_code(k): _validate_credit_value(v, f"Credits for {k}")
             for k, v in (course_credits or {}).items()
         }
-        self._lab_courses = lab_courses
+        self._lab_courses = norm_labs
         self._warnings = list(warnings or [])
         self.known_courses: frozenset[str] = frozenset(self._raw_prereqs.keys())
 
@@ -453,10 +495,12 @@ class CorpusCatalog:
         )
 
         # A course may never satisfy its own prerequisite (including wildcard checks).
+        # Preparatory 000-level courses only enter eval_taken when explicitly referenced.
         eval_taken = {
             k: v
             for k, v in taken_norm.items()
             if k != code
+            and (not is_preparatory_course(k) or k in explicit_checks)
             and (not strict_catalog or k in self.known_courses or k in explicit_checks)
         }
 
@@ -474,8 +518,16 @@ class CorpusCatalog:
             else:
                 eff_credits[k] = self.get_credits(k, default_credits=default_val)
 
+        # Under strict_catalog, unknown codes admitted solely for explicit COURSE_CHECKs
+        # must not match sibling LEVEL_CHECK or CREDIT_CHECK wildcards.
+        eval_ast = ast
+        if strict_catalog:
+            unknown_explicit = sorted(k for k in eval_taken if k not in self.known_courses)
+            if unknown_explicit:
+                eval_ast = _exclude_codes_from_wildcards(ast, unknown_explicit)
+
         eval_res = evaluate_ast(
-            ast,
+            eval_ast,
             eval_taken,
             allow_in_progress=allow_in_progress,
             course_credits=eff_credits,
@@ -492,26 +544,43 @@ class CorpusCatalog:
             reason = eval_res["reason"]
         else:
             manual_texts = collect_unsatisfied_manual_texts(
-                ast,
+                eval_ast,
                 eval_taken,
                 allow_in_progress=allow_in_progress,
                 course_credits=eff_credits,
                 default_credits=default_val,
             )
+            relaxed_satisfied: bool | None = None
+            if not manual_texts:
+                all_manual_texts = collect_manual_texts(eval_ast)
+                if all_manual_texts:
+                    relaxed_satisfied = bool(
+                        evaluate_ast(
+                            _replace_manual_with_none(eval_ast),
+                            eval_taken,
+                            allow_in_progress=allow_in_progress,
+                            course_credits=eff_credits,
+                            default_credits=default_val,
+                        )["satisfied"]
+                    )
+                    if relaxed_satisfied:
+                        manual_texts = all_manual_texts
+
             if manual_texts:
                 status = STATUS_CHECK_MANUALLY
                 eligible = False
                 check_manually = True
-                relaxed_ast = _replace_manual_with_none(ast)
-                manual_only_blocker = bool(
-                    evaluate_ast(
-                        relaxed_ast,
-                        eval_taken,
-                        allow_in_progress=allow_in_progress,
-                        course_credits=eff_credits,
-                        default_credits=default_val,
-                    )["satisfied"]
-                )
+                if relaxed_satisfied is None:
+                    relaxed_satisfied = bool(
+                        evaluate_ast(
+                            _replace_manual_with_none(eval_ast),
+                            eval_taken,
+                            allow_in_progress=allow_in_progress,
+                            course_credits=eff_credits,
+                            default_credits=default_val,
+                        )["satisfied"]
+                    )
+                manual_only_blocker = relaxed_satisfied
                 manual_requirements = manual_texts
                 reason = f"Check manually: {eval_res['reason']}"
             else:

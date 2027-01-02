@@ -228,6 +228,118 @@ class TestCanTakeManualAndFailClosed:
         assert res_310["check_manually"] is False
         assert res_310["manual_requirements"] == []
 
+    def test_direct_init_normalizes_keys_and_lab_courses(self):
+        cat = CorpusCatalog(
+            raw_prereqs={"cmpt  101": "N/A"},
+            asts={"cmpt  101": {"node_type": "NONE"}},
+            lab_courses=frozenset({"biol  107", "BIOL 030", "BAD CODE"}),
+        )
+        assert cat.known_courses == frozenset({"CMPT 101"})
+        assert cat.lab_courses == frozenset({"BIOL 107"})
+        assert cat.get_ast("CMPT 101") == {"node_type": "NONE"}
+
+        with pytest.raises(ValueError, match="Duplicate course code"):
+            CorpusCatalog(
+                raw_prereqs={"cmpt 101": "N/A", "CMPT  101": "N/A"},
+                asts={"CMPT 101": {"node_type": "NONE"}},
+            )
+        with pytest.raises(ValueError, match="Duplicate course code in asts"):
+            CorpusCatalog(
+                raw_prereqs={"CMPT 101": "N/A"},
+                asts={
+                    "cmpt 101": {"node_type": "NONE"},
+                    "CMPT  101": {"node_type": "NONE"},
+                },
+            )
+
+    def test_synthetic_disjoint_allocation_manual_fallback(self):
+        ast = {
+            "node_type": "AND",
+            "children": [
+                {
+                    "node_type": "OR",
+                    "children": [
+                        {"node_type": "COURSE_CHECK", "course_code": "CMPT 101", "min_grade": "D"},
+                        {"node_type": "MANUAL_APPROVAL", "raw_text": "dept consent"},
+                    ],
+                },
+                {
+                    "node_type": "LEVEL_CHECK",
+                    "departments": ["CMPT"],
+                    "min_level": 100,
+                    "max_level": 199,
+                    "count": 1,
+                    "min_grade": "D",
+                    "exclude": [],
+                },
+            ],
+        }
+        cat = CorpusCatalog(
+            raw_prereqs={"CMPT 101": "N/A", "TEST 200": "synthetic"},
+            asts={"CMPT 101": {"node_type": "NONE"}, "TEST 200": ast},
+        )
+        res = cat.can_take("TEST 200", {"CMPT 101": "A"})
+        assert res["status"] == STATUS_CHECK_MANUALLY
+        assert res["eligible"] is False
+        assert res["manual_only_blocker"] is True
+        assert res["manual_requirements"] == ["dept consent"]
+
+    def test_strict_catalog_excludes_unknown_explicit_codes_from_sibling_wildcards(self):
+        and_ast = {
+            "node_type": "AND",
+            "children": [
+                {"node_type": "COURSE_CHECK", "course_code": "FAKE 101", "min_grade": "A"},
+                {
+                    "node_type": "LEVEL_CHECK",
+                    "departments": ["FAKE"],
+                    "min_level": 100,
+                    "max_level": 199,
+                    "count": 1,
+                    "min_grade": "D",
+                    "exclude": [],
+                },
+            ],
+        }
+        or_ast = {
+            "node_type": "OR",
+            "children": list(and_ast["children"]),
+        }
+        cat = CorpusCatalog(
+            raw_prereqs={"TEST 201": "and", "TEST 202": "or"},
+            asts={"TEST 201": and_ast, "TEST 202": or_ast},
+        )
+        res_and = cat.can_take("TEST 201", {"FAKE 101": "C"}, strict_catalog=True)
+        assert res_and["eligible"] is False
+        assert "FAKE 101" in res_and["missing"]
+        assert any("100-level FAKE" in m for m in res_and["missing"])
+
+        res_or = cat.can_take("TEST 202", {"FAKE 101": "C"}, strict_catalog=True)
+        assert res_or["eligible"] is False
+        assert res_or["status"] == STATUS_INELIGIBLE
+
+    def test_preparatory_ip_courses_excluded_from_credit_check_in_progress(self):
+        cat = load_corpus_catalog()
+        other_27 = {
+            "CMPT 101": "A", "CMPT 103": "A", "MATH 114": "A",
+            "MATH 120": "A", "STAT 151": "A", "ENGL 102": "A",
+            "ENGL 103": "A", "PHIL 100": "A", "HIST 100": "A",
+        }
+        res_allow = cat.can_take(
+            "AGAD 203",
+            {**other_27, "BIOL 030": "IP", "CMPT 200": "IP"},
+            allow_in_progress=True,
+        )
+        assert res_allow["eligible"] is True
+        assert res_allow["in_progress"] == ["CMPT 200"]
+
+        res_strict = cat.can_take("AGAD 203", {"BIOL 030": "IP"}, allow_in_progress=False)
+        assert res_strict["status"] == STATUS_INELIGIBLE
+        assert res_strict["in_progress"] == []
+
+        # Explicitly referenced preparatory IP course still surfaces normally
+        res_prep = cat.can_take("BIOL 030", {"BIOL 020": "IP"}, allow_in_progress=False)
+        assert res_prep["in_progress"] == ["BIOL 020"]
+
     def test_empty_or_none_raw_text_manual_approval_fails_closed(self):
         for bad_raw in ("", "   ", None):
             custom = CorpusCatalog(
