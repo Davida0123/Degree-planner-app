@@ -27,7 +27,8 @@ A Python backend toolkit for scraping the MacEwan University course catalog, par
     - `NC`, `NCR`, `W`, `AU`, `AW`, `IN`: Never satisfy prerequisites.
   - Supports `course_credits` lookup (default `3.0` credits per course) for `CREDIT_CHECK` evaluation, includes level range and excluded course codes in `LEVEL_CHECK`/`CREDIT_CHECK` descriptions, and returns `{"satisfied", "missing", "reason", "in_progress"}`.
 - **Supabase Catalog Ingest (`ingest/ingest_supabase.py`)**: Reads `MacEwan_courses.json` and upserts course records in batches of 500 into the Supabase `courses` table using environment variables from `.env`.
-- **Automated Tests (`testing/`)**: Offline `pytest` unit tests covering normalization, AST parsing, non-letter grades, `LEVEL_CHECK`/`CREDIT_CHECK`/`AT_LEAST_N`, the 4-layer pipeline, and scraper import safety.
+- **Golden Corpus & Deterministic Audit (`ingest/corpus_audit.py`, `testing/fixtures/macewan_prereq_corpus.json`, `testing/fixtures/macewan_prereq_audit.json`)**: Versioned, deduplicated MacEwan prerequisite corpus (`1,229` distinct non-`N/A` strings plus `561` `N/A` course codes; snapshot `2026-08-11`, catalog year `2026-2027`) with a clean-checkout reproducible audit report containing per-string classifications (`STRUCTURED` / `MANUAL_APPROVAL`), totals, `% structured`, warnings, and template clusters (`493` distinct templates).
+- **Automated Tests (`testing/`)**: Offline `pytest` unit tests covering normalization, AST parsing, non-letter grades, `LEVEL_CHECK`/`CREDIT_CHECK`/`AT_LEAST_N`, the 4-layer pipeline, golden corpus audit invariants, and scraper import safety.
 
 ## What Is Not Built Yet
 
@@ -48,6 +49,10 @@ A Python backend toolkit for scraping the MacEwan University course catalog, par
    python -m pytest -q
    ```
    `pytest.ini` sets `pythonpath = .` and ignores `testing/test_query.py`, which is a manual Supabase read check that requires `.env` credentials. `.venv/` and `.pytest_cache/` are gitignored.
+3. Verify the committed audit report against the frozen golden corpus (no local `MacEwan_courses.json` required):
+   ```powershell
+   python -m ingest.corpus_audit --check
+   ```
 
 ## Design Decisions
 

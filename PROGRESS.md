@@ -13,7 +13,8 @@
   - **Round 4** (`a5779f3`, `8349456`, `4e459bc`, `ea3467b`) closed the `4cb2afa` named reproductions, though fresh review at `ea3467b` found 5 remaining must-fix leaks (`_parse_at_least_n` inner parsing, `plus` word-sign grades, Case B `OR`+`AND`/`;` exclusions, multi-department `and` exclusions, and multi-`AND`/synthetic-slash grade propagation) plus 4 should-fix items.
   - **Round 5** (`8a20a47`, `32ae2ed`, `33a37ef`) closed the `ea3467b` named reproductions, though fresh review at `33a37ef` found 7 must-fix failures (2 unhandled `ValueError` crashes in `_parse_level_check()`, decimal-period truncation across 8 boundary scanners, Step 5b/5c/slash ordering and `courses of`/`in` phrasing, 4 exclusion boundary/target-dept bugs, semicolon inner `and`/`or` exclusions, semicolon inner grade propagation, and hyphenated word-sign / `% plus` / post-grade `minimum`/`average` leaks) plus 4 should-fix items.
   - **Round 6** (`12ab6f8`, `2ce613d`, `eb033b8`, `c65717a`) closed the `33a37ef` named reproductions, though fresh review at `c65717a` found 6 must-fix leaks (`and`/`, and` after prose in `_protect_exclusions()`, parenthesized prefixes in `_extract_exclusion_target_depts()`, leading-grade/dangling-connector `\ue000(...)` and parenthesized `or_subs`/`and_subs` in `_parse_branch_list()`, `CR` downgrades across `;`/`OR`/`AND`/inner-scoped `AT_LEAST_N`, stacked comparators / `percent plus (` / bare numeric `minimum of`, and uncomma'd `and` level chains in `_LEVEL_CHAIN_FOLLOW_PATTERN`) plus 5 should-fix items.
-  - **Round 7** (`4f7c527`, `124d1c2`, `e5cfe58`, plus this docs commit) addresses the `c65717a` named reproductions and should-fix items #1–#4 (scoped to the verified shapes below; unusual prose outside tested forms remains heuristic) and keeps should-fix #5 (`requirements.txt` pinning) disclosed as pre-existing and untouched on this branch.
+  - **Round 7** (`4f7c527`, `124d1c2`, `e5cfe58`, plus `61c0259` docs) addresses the `c65717a` named reproductions and should-fix items #1–#4 (scoped to the verified shapes below; unusual prose outside tested forms remains heuristic) and keeps should-fix #5 (`requirements.txt` pinning) disclosed as pre-existing and untouched on this branch.
+- **A1 (Frozen Golden Corpus + Audit)** added on top of `61c0259` with zero changes to `ingest/prereq_parser.py` or `ingest/prereq_overrides.json`.
 
 ## Done
 
@@ -54,10 +55,16 @@
     - **Recursive leading-grade exclusions, universal non-`CR` guard, and duplicate `AT_LEAST_N` prevention (`124d1c2`)**: Dropped `allow_cr_downgrade` so `_next_running_grade()` never lets `CR` overwrite an active non-`D`, non-`CR` grade across `;`/`OR`/`AND`/`AT_LEAST_N` (and inside `_propagated_branch_grade()`). Updated `_parse_branch_list()`'s `PAREN_EXCL_OPEN_RE` block to mirror `_parse_expr()` Step 2 when no top-level `;` exists (stripping leading grade scope into `sub_grade`, cleaning dangling connectors, and unwrapping newly exposed synthetic `\ue000(...)` groups before re-splitting `;`/`OR`/`AND`). Rejected duplicate `COURSE_CHECK` codes in `_parse_at_least_n()` and deduplicated satisfied `COURSE_CHECK` codes (completed first, then IP) in `_evaluate_node()` for `AT_LEAST_N`.
     - **Stacked/numeric leading grades, semicolon `One of` preservation, and `and`-level/credit guards (`e5cfe58`)**: Added `_NUM_GRADE` to Tier 2 of `_UNPARSED_GRADE_CORE`, allowed 0–2 stacked comparators in `_UNPARSED_GRADE_TAIL`, and added fixed-width negative lookbehinds (`percent`, `cent`, `gpa`, `cgpa`) to `_preprocess_for_ast()`'s `plus` -> `and` rewrite. In `_protect_unparsed_grade_clauses()`, preserved `or` before wrapped middle semicolon clauses containing `; or` so semicolon `One of` lists stay `OR` instead of flipping to `AND`. Extended `_LEVEL_CHAIN_FOLLOW_PATTERN` (shared by `dept_chain_pattern`, `expand_chain`, and `same_prefix_re`) with uncomma'd `\b(?i:and|or)\b` and `\s+(?i:credits?\b)`.
 11. Updated `README.md` to match the verified implementation.
+12. **A1: Frozen Golden Corpus + Audit** (`ingest/corpus_audit.py`, `testing/fixtures/macewan_prereq_corpus.json`, `testing/fixtures/macewan_prereq_audit.json`, `testing/test_corpus_audit.py`, `.gitignore`):
+    - Added explicit `.gitignore` negations for the two committed fixture JSON files while keeping `MacEwan_courses.json` gitignored.
+    - Added stdlib-only `ingest/corpus_audit.py` using public `ingest.prereq_parser` APIs (`DEPT_TOKEN_PATTERN`, `audit_catalog`, `load_overrides`, `parse_prereq_to_ast`) with corpus extraction, exact duplicate-course rejection, deterministic template clustering (`<COURSE>`, `<GRADE>`, `<DEPT>`, `<NUM>`), per-string classification (`STRUCTURED` / `MANUAL_APPROVAL`, plus `full`/`partial`, node types, `ast_sha256`, override hits, warnings), and `--check` verification mode.
+    - Froze `1,229` distinct non-`N/A` prerequisite strings (plus `561` `na_courses` across `2,195` total catalog courses; snapshot date `2026-08-11`, catalog year `2026-2027`, snapshot SHA-256 `5f87733f566ff9b16dfb523f7140bcbcb54d55b0f74cbfae18e4c571b560d1b0`) and committed the deterministic audit report (`932,116` bytes audit, `200,526` bytes corpus).
+    - Verified clean-checkout reproducibility via `python -m ingest.corpus_audit --check` and pytest monkeypatching `DEFAULT_CATALOG_PATH` to a non-existent file. No parser or override behaviour changed (`git diff 61c0259 -- ingest/prereq_parser.py ingest/prereq_overrides.json` is empty).
 
 ## In Progress / Not Built
 
-- Nothing left in progress for Round 7 on `feature-prereq-ast-v2`.
+- Nothing left in progress for A1 on `feature-prereq-ast-v2`.
+- Out of scope for A1: fixing parse failures, reviewer contract changes, and any parser rewrite (deferred to A2).
 - Explicitly not built (per scope): no UI, no degree/program model or 120-credit cap tracking, no professor ratings, no multi-term simulation, no scraper changes, no `requirements.txt` pinning changes, and no `.env` or Supabase modifications.
 
 ## Blocked
@@ -67,12 +74,32 @@
 ## Test Results
 
 - Command: `.\.venv\Scripts\python.exe -m pytest -v --no-header -q` (Python 3.13.7, pytest 9.2.0)
-- Result: **117 passed, 0 failed, 0 skipped** in 0.67s (1 external `PytestRemovedIn10Warning` from installed `anyio.pytest_plugin`):
+- Result: **124 passed, 0 failed, 0 skipped** in 14.95s (1 external `PytestRemovedIn10Warning` from installed `anyio.pytest_plugin`):
+  - `testing/test_corpus_audit.py`: **7 passed**
   - `testing/test_normalizer.py`: **22 passed**
   - `testing/test_prereq_parser.py`: **94 passed**
   - `testing/test_scraper_import.py`: **1 passed**
+- Verification command: `.\.venv\Scripts\python.exe -m ingest.corpus_audit --check` -> **exit 0 (`CHECK OK`)**.
 
-## Local Catalog Audit (Local-Only / UNVERIFIED on Clean Checkouts)
+## Frozen Golden Corpus Audit (Clean-Checkout Reproducible)
+
+Reproducible on a clean checkout without `MacEwan_courses.json` via `python -m ingest.corpus_audit --check`:
+
+- **Corpus metadata**: snapshot date `2026-08-11`, catalog year `2026-2027`, snapshot SHA-256 `5f87733f566ff9b16dfb523f7140bcbcb54d55b0f74cbfae18e4c571b560d1b0`.
+- **Corpus size**: `1,229` distinct non-`N/A` prerequisite strings across `1,634` non-`N/A` courses (`561` `N/A` courses, `2,195` total catalog courses).
+- **Template clustering**: `493` distinct templates (`238` structured-only, `255` manual-only, `0` mixed; up to `3` examples per template).
+- **Distinct strings (`1,229`)**:
+  - `% structured`: **`74.61%`** (`917 / 1,229`).
+  - `MANUAL_APPROVAL`: **`312`** (`25.39%`: `84` full `MANUAL_APPROVAL` + `228` partial `MANUAL_APPROVAL`, `414` nodes).
+  - Override hits: `1` (`CMPT 272` via `by_raw`).
+  - Warning counts: `AMBIGUOUS_PRECEDENCE=82`, `HEURISTIC_ADJACENT_COURSES=1`, `UNKNOWN_COURSE_CODE=143`.
+- **Catalog courses (`1,634` non-`N/A` / `2,195` total)**:
+  - `% structured`: **`76.99%`** (`1,258 / 1,634`).
+  - `MANUAL_APPROVAL`: **`376`** courses (`23.01%`, `479` nodes).
+  - Override hits: `1` (`CMPT 272`).
+  - Warning counts: `AMBIGUOUS_PRECEDENCE=90`, `HEURISTIC_ADJACENT_COURSES=1`, `UNKNOWN_COURSE_CODE=207`.
+
+## Local Catalog Audit (Local-Only / Historical)
 
 `MacEwan_courses.json` is gitignored and absent in clean checkouts; the figures below were measured read-only against the local `MacEwan_courses.json` (`2,195` total courses, `1,634` non-`N/A`):
 
@@ -122,6 +149,11 @@
 - **Round 7**:
   1. Kept `requirements.txt` untouched (Should-Fix #5, pre-existing from `6e06c48`; `ingest/prereq_parser.py` is stdlib-only; recommend pinning in a dedicated `chore:` commit before merge).
   2. In `_protect_unparsed_grade_clauses()`, preserved `or` before wrapped middle semicolon segments containing `; or` so semicolon `One of` lists remain `OR` rather than flipping to `AND` (fail-closed on the wrapped segment).
+- **A1**:
+  1. Bare known department codes (`120` catalog depts + `2` referenced legacy/typo prefixes `BOTN`, `PGMT`, derived from the corpus fixture) are abstracted to `<DEPT>` alongside `<COURSE>`, `<NUM>`, and `<GRADE>` so department-parametric shapes cluster cleanly (`493` templates, `0` mixed clusters).
+  2. `na_courses` (`561` course codes) are stored alongside the `1,229` distinct non-`N/A` `entries` in `macewan_prereq_corpus.json` so all `2,195` `known_courses` reconstruct deterministically on clean checkouts for Layer 2 `UNKNOWN_COURSE_CODE` checks and course-level `audit_catalog()` parity.
+  3. `catalog_year` (`"2026-2027"`) includes an explicit `catalog_year_source` field noting inference from the `2026-08-11` snapshot timestamp and Fall 2026 restriction notes (`ECON 240`, `ECON 340`), because `source/scraper.py` does not record a calendar-year header.
+  4. Fixtures use `ensure_ascii=True` with LF newlines (keeping `\u00ad`, `\u2013`, `\ua4f8` visibly auditable in git diffs), and `macewan_prereq_audit.json` omits wall-clock timestamps for byte-deterministic `--check` verification.
 
 ## Known Limitations & UNVERIFIED
 
@@ -135,9 +167,9 @@
   - `Restrictions`, `Notes`, and corequisites are not parsed yet; `testing/test_query.py` remains excluded from default `pytest` runs via `pytest.ini`.
 - Unpinned dependencies in `requirements.txt` (pre-existing from `6e06c48`; outside parser scope on this branch).
 - **UNVERIFIED**:
-  - Clean-checkout reproduction of `MacEwan_courses.json` audit numbers (file is gitignored).
   - Live Supabase ingest (`ingest/ingest_supabase.py`) and `testing/test_query.py` (no `.env`/database verification run).
   - UI, deployment, and merge to `main` (out of scope).
+  - Note: clean-checkout reproduction of the frozen catalog audit numbers is now **verified** via `testing/fixtures/macewan_prereq_corpus.json` and `python -m ingest.corpus_audit --check` (no local `MacEwan_courses.json` required).
 
 ## Questions for David
 
@@ -145,6 +177,6 @@
 
 ## Exact Next Step
 
-1. Fresh read-only review of this branch HEAD SHA.
+1. **A2** (corpus-bounded acceptance, step 2 of 2): fix targeted parse failures, reviewer contract updates, or parser improvements measured directly against the frozen golden corpus (`testing/fixtures/macewan_prereq_corpus.json` / `python -m ingest.corpus_audit --check`).
 2. When merging `feature-prereq-ast-v2` into `main`, use a normal merge/rebase so `AGENTS.md` (added on `main` at `330241d`) is preserved, and delete `PROGRESS.md` before merge (moving anything worth keeping into `README.md`).
-3. Next branch: `feature-catalog-ast-ingest` — update `ingest/ingest_supabase.py` to persist `prereq_ast` JSONB and verify with an ingest test.
+3. Follow-on branch: `feature-catalog-ast-ingest` — update `ingest/ingest_supabase.py` to persist `prereq_ast` JSONB and verify with an ingest test.
