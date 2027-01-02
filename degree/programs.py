@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from degree.catalog import normalize_course_code, parse_course_code
 from degree.model import DegreeSpec, RequirementRule
 
 AVAILABLE_CS_STREAMS: tuple[str, ...] = (
@@ -186,12 +187,19 @@ def get_bsc_cs_degree(
     stream_reqs = _stream_rules(stream_key)
 
     if lab_courses is not None:
-        bio_easc_labs = frozenset(
-            c for c in lab_courses if c.startswith(("BIOL ", "EASC "))
-        )
-        chem_phys_labs = frozenset(
-            c for c in lab_courses if c.startswith(("CHEM ", "PHYS "))
-        )
+        bio_easc_set: set[str] = set()
+        chem_phys_set: set[str] = set()
+        for raw_code in lab_courses:
+            norm = normalize_course_code(raw_code)
+            parsed = parse_course_code(norm)
+            if not parsed or parsed[2]:
+                continue
+            if parsed[0] in {"BIOL", "EASC"}:
+                bio_easc_set.add(norm)
+            elif parsed[0] in {"CHEM", "PHYS"}:
+                chem_phys_set.add(norm)
+        bio_easc_labs = frozenset(bio_easc_set)
+        chem_phys_labs = frozenset(chem_phys_set)
     else:
         bio_easc_labs = VERIFIED_LAB_BIOL_EASC
         chem_phys_labs = VERIFIED_LAB_CHEM_PHYS
@@ -274,6 +282,7 @@ def get_bsc_cs_degree(
             group="breadth",
             title="Breadth: 6 credits in lab-based BIOL or EASC",
             required_credits=6.0,
+            departments=frozenset({"BIOL", "EASC"}),
             allowed_courses=bio_easc_labs,
         ),
         RequirementRule(
@@ -281,6 +290,7 @@ def get_bsc_cs_degree(
             group="breadth",
             title="Breadth: 6 credits in lab-based CHEM or PHYS",
             required_credits=6.0,
+            departments=frozenset({"CHEM", "PHYS"}),
             allowed_courses=chem_phys_labs,
         ),
         RequirementRule(

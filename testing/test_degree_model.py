@@ -130,6 +130,17 @@ class TestTranscriptClassification:
         assert "FAKE 101" not in allowed["taken"]["unknown_courses"]
         assert allowed["credits"]["applicable"] == 12.0
 
+    def test_malformed_course_codes_fail_closed_even_without_known_courses(self):
+        spec = get_bsc_cs_degree("general")
+        malformed = {"": "A", "NOT A COURSE": "A", "12345": "A"}
+        for kwargs in ({}, {"known_courses": {"CMPT 101"}, "allow_unknown_courses": True}):
+            report = evaluate_degree(spec, malformed, **kwargs)
+            assert report["taken"]["completed"] == []
+            assert report["taken"]["invalid_courses"] == ["", "12345", "NOT A COURSE"]
+            assert report["credits"]["applicable"] == 0.0
+            assert report["gpa"]["overall"] is None
+            assert any("Malformed course codes" in w for w in report["warnings"])
+
 
 class TestMutualExclusions:
     def test_mutual_exclusion_pairs_count_only_primary_course(self):
@@ -163,6 +174,61 @@ class TestMutualExclusions:
         assert set(report["taken"]["completed"]) == {"DESN 240", "DESN 242"}
         assert report["taken"]["excluded_duplicates"] == []
         assert report["credits"]["applicable"] == 6.0
+
+    def test_mutual_exclusions_preserve_completed_over_ip_and_clean_ip_reporting(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+
+        # IP primary must NOT drop completed secondary or its GPA
+        for inc_ip in (True, False):
+            rep = evaluate_degree(
+                spec,
+                {"CMPT 340": "IP", "MATH 335": "A"},
+                known_courses=cat.known_courses,
+                include_in_progress=inc_ip,
+            )
+            assert rep["taken"]["completed"] == ["MATH 335"]
+            assert rep["taken"]["excluded_duplicates"] == ["CMPT 340"]
+            assert rep["taken"]["in_progress"] == []
+            assert rep["credits"]["in_progress"] == 0.0
+            assert rep["gpa"]["overall"] == pytest.approx(4.0)
+
+        # Completed primary excludes IP secondary from IP credits and requirement IP lists
+        rep_sec_ip = evaluate_degree(
+            spec,
+            {"STAT 151": "A", "STAT 161": "IP"},
+            known_courses=cat.known_courses,
+            include_in_progress=True,
+        )
+        assert rep_sec_ip["taken"]["completed"] == ["STAT 151"]
+        assert rep_sec_ip["taken"]["excluded_duplicates"] == ["STAT 161"]
+        assert rep_sec_ip["taken"]["in_progress"] == []
+        assert rep_sec_ip["credits"]["in_progress"] == 0.0
+        reqs = _by_id(rep_sec_ip)
+        assert reqs["science_credits"]["in_progress_courses"] == []
+        assert reqs["total_degree_credits"]["in_progress_courses"] == []
+
+        # Both IP keeps primary, excludes secondary
+        rep_both_ip = evaluate_degree(
+            spec,
+            {"CMPT 340": "IP", "MATH 335": "IP"},
+            known_courses=cat.known_courses,
+            include_in_progress=True,
+        )
+        assert rep_both_ip["taken"]["in_progress"] == ["CMPT 340"]
+        assert rep_both_ip["taken"]["excluded_duplicates"] == ["MATH 335"]
+        assert rep_both_ip["credits"]["in_progress"] == 3.0
+
+        # IP CMPT 250 must not knock out completed DESN 240 + DESN 242
+        rep_desn = evaluate_degree(
+            spec,
+            {"CMPT 250": "IP", "DESN 240": "A", "DESN 242": "A"},
+            known_courses=cat.known_courses,
+            include_in_progress=True,
+        )
+        assert set(rep_desn["taken"]["completed"]) == {"DESN 240", "DESN 242"}
+        assert rep_desn["taken"]["excluded_duplicates"] == ["CMPT 250"]
+        assert rep_desn["credits"]["applicable"] == 6.0
 
 
 class TestCreditCaps:
@@ -273,6 +339,89 @@ class TestCreditCaps:
             == 48.0
         )
 
+    def test_non_uniform_weights_solved_exactly(self):
+        from degree.model import _compute_capped_credits
+
+        # 19 x 3.0 cr in T (r_t = 3.0) + [6.0, 3.0] in MT under (48, 60, 60) -> MUST be 60.0 (not 57.0)
+        mt_courses = (
+            [(3.0, False, False, True)] * 19
+            + [(6.0, False, True, True), (3.0, False, True, True)]
+        )
+        assert (
+            _compute_capped_credits(
+                mt_courses,
+                max_junior=48.0,
+                max_major=60.0,
+                max_transfer=60.0,
+            )
+            == 60.0
+        )
+
+        # [4.0, 3.0, 3.0] in JM under (6, 6, 6) -> MUST be 6.0 (not 4.0)
+        jm_courses = [
+            (4.0, True, True, False),
+            (3.0, True, True, False),
+            (3.0, True, True, False),
+        ]
+        assert (
+            _compute_capped_credits(
+                jm_courses,
+                max_junior=6.0,
+                max_major=6.0,
+                max_transfer=6.0,
+            )
+            == 6.0
+        )
+
+    def test_joint_science_and_total_cap_feasibility(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        # Reviewer's 52-course corpus repro:
+        # 12 senior CMPT (A, 36 cr) + 2 junior CMPT (TR, 6 cr) + 10 junior Science (TR, 30 cr)
+        # + 14 junior non-Science (A, 42 cr) + 14 senior non-Science (TR, 42 cr).
+        taken = {
+            **{
+                c: "A"
+                for c in (
+                    "CMPT 200", "CMPT 201", "CMPT 204", "CMPT 220", "CMPT 229", "CMPT 230",
+                    "CMPT 250", "CMPT 272", "CMPT 280", "CMPT 291", "CMPT 304", "CMPT 305",
+                )
+            },
+            **{"CMPT 101": "TR", "CMPT 103": "TR"},
+            **{
+                c: "TR"
+                for c in (
+                    "MATH 114", "MATH 120", "MATH 125", "MATH 115", "STAT 151",
+                    "BIOL 107", "BIOL 108", "EASC 101", "CHEM 101", "PHYS 124",
+                )
+            },
+            **{
+                c: "A"
+                for c in (
+                    "ENGL 102", "ENGL 103", "PSYC 104", "PSYC 105", "PHIL 100", "PHIL 103",
+                    "HIST 100", "HIST 101", "SOCI 100", "ANTH 101", "ECON 101", "ECON 102",
+                    "POLS 101", "CLAS 101",
+                )
+            },
+            **{
+                c: "TR"
+                for c in (
+                    "PHIL 200", "PHIL 201", "PHIL 202", "HIST 204", "HIST 205", "HIST 206",
+                    "SOCI 201", "SOCI 215", "ECON 212", "ECON 213", "ANTH 206", "ANTH 207",
+                    "POLS 200", "CLAS 200",
+                )
+            },
+        }
+        report = evaluate_degree(spec, taken, known_courses=cat.known_courses)
+        assert report["taken"]["unknown_courses"] == []
+        assert report["credits"]["science_earned"] == 72.0
+        assert report["credits"]["unconstrained_applicable"] == 126.0
+        assert report["credits"]["joint_applicable"] == 108.0
+        assert report["credits"]["applicable"] == 108.0
+        assert report["credits"]["remaining"] == 12.0
+        assert report["degree_complete"] is False
+        assert any("Joint cap constraint" in w for w in report["warnings"])
+
     def test_transfer_credit_cap_60(self):
         cat = load_corpus_catalog()
         spec = get_bsc_cs_degree("general")
@@ -382,6 +531,41 @@ class TestBreadthAndDisjointness:
         assert labs["breadth_bio_easc"]["satisfied"] is True
         assert labs["breadth_chem_phys"]["earned_credits"] == 6.0
         assert labs["breadth_chem_phys"]["satisfied"] is True
+
+    def test_empty_allowed_courses_and_lab_courses_fail_closed(self):
+        from degree.model import RequirementRule, rule_matches_course
+
+        cat = load_corpus_catalog()
+        empty_rule = RequirementRule(
+            id="empty",
+            group="test",
+            title="Empty allowlist",
+            required_credits=3.0,
+            allowed_courses=frozenset(),
+        )
+        assert rule_matches_course(empty_rule, "CMPT 200") is False
+
+        spec_empty = get_bsc_cs_degree("general", lab_courses=frozenset())
+        reqs = _by_id(
+            evaluate_degree(
+                spec_empty,
+                {"CMPT 200": "A", "ENGL 102": "A", "PHIL 100": "A"},
+                known_courses=cat.known_courses,
+            )
+        )
+        assert reqs["breadth_bio_easc"]["earned_credits"] == 0.0
+        assert reqs["breadth_bio_easc"]["satisfied"] is False
+        assert reqs["breadth_chem_phys"]["earned_credits"] == 0.0
+        assert reqs["breadth_chem_phys"]["satisfied"] is False
+
+        # Unnormalized and 000-level prep codes in lab_courses are normalized / filtered out
+        spec_dirty = get_bsc_cs_degree("general", lab_courses=frozenset({"biol  107", "BIOL 030"}))
+        reqs_dirty = _by_id(
+            evaluate_degree(spec_dirty, {"BIOL 107": "B"}, known_courses=cat.known_courses)
+        )
+        assert reqs_dirty["breadth_bio_easc"]["earned_credits"] == 3.0
+        assert reqs_dirty["breadth_bio_easc"]["matched_courses"] == ["BIOL 107"]
+        assert "BIOL 030" not in reqs_dirty["breadth_bio_easc"]["missing_courses"]
 
     def test_math_breadth_disjoint_and_exclusions(self):
         cat = load_corpus_catalog()

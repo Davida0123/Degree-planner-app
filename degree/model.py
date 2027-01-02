@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from dataclasses import dataclass, field
+from fractions import Fraction
+import math
 
 from degree.catalog import (
     EARNED_GRADES,
     KNOWN_ARTS_SCIENCE_NON_THREE_CREDITS,
     VALID_TRANSCRIPT_GRADES,
-    is_preparatory_course,
+    _validate_credit_value,
     normalize_course_code,
     normalize_transcript,
     parse_course_code,
@@ -45,7 +46,7 @@ class RequirementRule:
     title: str
     required_credits: float
     departments: frozenset[str] = field(default_factory=frozenset)
-    allowed_courses: frozenset[str] = field(default_factory=frozenset)
+    allowed_courses: frozenset[str] | None = None
     excluded_courses: frozenset[str] = field(default_factory=frozenset)
     min_level: int = 100
     max_level: int = 999
@@ -54,6 +55,29 @@ class RequirementRule:
     capped_subset_max_credits: float | None = None
     disjoint_from_rule_id: str | None = None
     is_specific: bool = True
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "departments",
+            frozenset(d.strip().upper() for d in self.departments if d and d.strip()),
+        )
+        if self.allowed_courses is not None:
+            object.__setattr__(
+                self,
+                "allowed_courses",
+                frozenset(normalize_course_code(c) for c in self.allowed_courses),
+            )
+        object.__setattr__(
+            self,
+            "excluded_courses",
+            frozenset(normalize_course_code(c) for c in self.excluded_courses),
+        )
+        object.__setattr__(
+            self,
+            "capped_course_subset",
+            frozenset(normalize_course_code(c) for c in self.capped_course_subset),
+        )
 
 
 @dataclass(frozen=True)
@@ -88,7 +112,7 @@ def rule_matches_course(rule: RequirementRule, course_code: str) -> bool:
 
     if code in rule.excluded_courses:
         return False
-    if rule.allowed_courses and code not in rule.allowed_courses:
+    if rule.allowed_courses is not None and code not in rule.allowed_courses:
         return False
     if rule.departments and dept not in rule.departments:
         return False
@@ -97,21 +121,190 @@ def rule_matches_course(rule: RequirementRule, course_code: str) -> bool:
     return True
 
 
-def _prefix_sums_desc(values: list[float]) -> list[float]:
-    sums = [0.0]
-    running = 0.0
-    for val in sorted(values, reverse=True):
-        running += val
-        sums.append(running)
-    return sums
+def _merge_pareto(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    pairs.sort(key=lambda item: (-item[0], -item[1]))
+    pruned: list[tuple[int, int]] = []
+    best_total = -1
+    for sci_val, tot_val in pairs:
+        if tot_val > best_total:
+            pruned.append((sci_val, tot_val))
+            best_total = tot_val
+    return pruned
 
 
-def _greedy_take_single_cap(values: list[float], cap: float) -> float:
-    used = 0.0
-    for val in sorted(values, reverse=True):
-        if used + val <= cap + 1e-9:
-            used += val
-    return used
+def solve_degree_caps(
+    courses: list[tuple[float, bool, bool, bool, bool]],
+    *,
+    max_junior: float,
+    max_major: float,
+    max_transfer: float,
+    min_science: float = 0.0,
+) -> tuple[float, float, float | None]:
+    """
+    Solve exact discrete cap optimization over (credits, is_j, is_m, is_t, is_s) tuples.
+    Returns (max_total, max_science, max_total_with_min_science_or_None).
+    """
+    cap_j_f = _validate_credit_value(max_junior, "max_junior")
+    cap_m_f = _validate_credit_value(max_major, "max_major")
+    cap_t_f = _validate_credit_value(max_transfer, "max_transfer")
+    req_s_f = _validate_credit_value(min_science, "min_science")
+
+    norm_courses: list[tuple[float, bool, bool, bool, bool]] = []
+    sum_total = 0.0
+    sum_sci = 0.0
+    sum_j = 0.0
+    sum_m = 0.0
+    sum_t = 0.0
+    for cr, ij, im, it, is_s in courses:
+        w = _validate_credit_value(cr, "course credit")
+        if w <= 0.0:
+            continue
+        norm_courses.append((w, bool(ij), bool(im), bool(it), bool(is_s)))
+        sum_total += w
+        if is_s:
+            sum_sci += w
+        if ij:
+            sum_j += w
+        if im:
+            sum_m += w
+        if it:
+            sum_t += w
+
+    # O(N) fast path when no cap is exceeded.
+    if (
+        sum_j <= cap_j_f + 1e-9
+        and sum_m <= cap_m_f + 1e-9
+        and sum_t <= cap_t_f + 1e-9
+    ):
+        total_r = round(sum_total, 6)
+        sci_r = round(sum_sci, 6)
+        joint_r = total_r if sum_sci + 1e-9 >= req_s_f else None
+        return total_r, sci_r, joint_r
+
+    # Exact rational -> integer scaling (handles 1.5, 0.5, 3.0, 4.0, 6.0, etc. cleanly).
+    all_fracs = [
+        Fraction(str(round(x, 6)))
+        for x in (cap_j_f, cap_m_f, cap_t_f, req_s_f)
+    ] + [Fraction(str(round(c[0], 6))) for c in norm_courses]
+    lcm_den = 1
+    for frac in all_fracs:
+        lcm_den = math.lcm(lcm_den, frac.denominator)
+    ints = [int(frac * lcm_den) for frac in all_fracs]
+    gcd_val = 0
+    for val in ints:
+        if val > 0:
+            gcd_val = math.gcd(gcd_val, val)
+    gcd_val = gcd_val or 1
+    scale = Fraction(lcm_den, gcd_val)
+
+    def _to_int(x: float) -> int:
+        return int(Fraction(str(round(x, 6))) * scale)
+
+    cap_j = _to_int(cap_j_f)
+    cap_m = _to_int(cap_m_f)
+    cap_t = _to_int(cap_t_f)
+    req_s = _to_int(req_s_f)
+
+    # Drop any cap dimension that cannot bind (reduces DP dimensionality dramatically).
+    j_active = sum_j > cap_j_f + 1e-9
+    m_active = sum_m > cap_m_f + 1e-9
+    t_active = sum_t > cap_t_f + 1e-9
+
+    base_total = 0
+    base_sci = 0
+    constrained: list[tuple[int, int, int, int, int]] = []
+    for cr, ij, im, it, is_s in norm_courses:
+        w = _to_int(cr)
+        dj = w if (ij and j_active) else 0
+        dm = w if (im and m_active) else 0
+        dt = w if (it and t_active) else 0
+        ds = w if is_s else 0
+        if dj == 0 and dm == 0 and dt == 0:
+            base_total += w
+            base_sci += ds
+        else:
+            constrained.append((w, dj, dm, dt, ds))
+
+    dp_total: dict[tuple[int, int, int], int] = {(0, 0, 0): 0}
+    dp_sci: dict[tuple[int, int, int], int] = {(0, 0, 0): 0}
+
+    for w, dj, dm, dt, ds in constrained:
+        nxt_total = dict(dp_total)
+        for (j, m, t), val in dp_total.items():
+            nj, nm, nt = j + dj, m + dm, t + dt
+            if nj <= cap_j and nm <= cap_m and nt <= cap_t:
+                nv = val + w
+                if nv > nxt_total.get((nj, nm, nt), -1):
+                    nxt_total[(nj, nm, nt)] = nv
+        dp_total = nxt_total
+
+        if ds > 0:
+            nxt_sci = dict(dp_sci)
+            for (j, m, t), val in dp_sci.items():
+                nj, nm, nt = j + dj, m + dm, t + dt
+                if nj <= cap_j and nm <= cap_m and nt <= cap_t:
+                    nv = val + ds
+                    if nv > nxt_sci.get((nj, nm, nt), -1):
+                        nxt_sci[(nj, nm, nt)] = nv
+            dp_sci = nxt_sci
+
+    max_total_i = base_total + max(dp_total.values())
+    max_sci_i = base_sci + max(dp_sci.values())
+
+    joint_best_i: int | None
+    if max_sci_i < req_s:
+        joint_best_i = None
+    elif req_s <= base_sci:
+        joint_best_i = max_total_i
+    else:
+        # Process science courses first (clamping at req_s collapses states early)
+        ordered = sorted(
+            constrained,
+            key=lambda item: (0 if item[4] > 0 else 1, -item[0]),
+        )
+        suffix_sci = [0] * (len(ordered) + 1)
+        for idx in range(len(ordered) - 1, -1, -1):
+            suffix_sci[idx] = suffix_sci[idx + 1] + ordered[idx][4]
+
+        dp_joint: dict[tuple[int, int, int], list[tuple[int, int]]] = {
+            (0, 0, 0): [(min(base_sci, req_s), base_total)]
+        }
+        for idx, (w, dj, dm, dt, ds) in enumerate(ordered):
+            rem_sci = suffix_sci[idx + 1]
+            nxt_joint: dict[tuple[int, int, int], list[tuple[int, int]]] = {}
+
+            for key, frontier in dp_joint.items():
+                kept = [(s, tot) for s, tot in frontier if s + rem_sci >= req_s]
+                if kept:
+                    nxt_joint.setdefault(key, []).extend(kept)
+                j, m, t = key
+                nj, nm, nt = j + dj, m + dm, t + dt
+                if nj <= cap_j and nm <= cap_m and nt <= cap_t:
+                    taken_pts = [
+                        (min(req_s, s + ds), tot + w)
+                        for s, tot in frontier
+                        if min(req_s, s + ds) + rem_sci >= req_s
+                    ]
+                    if taken_pts:
+                        nxt_joint.setdefault((nj, nm, nt), []).extend(taken_pts)
+
+            dp_joint = {k: _merge_pareto(v) for k, v in nxt_joint.items()}
+
+        joint_best_i = None
+        for frontier in dp_joint.values():
+            for sci_val, tot_val in frontier:
+                if sci_val >= req_s and (joint_best_i is None or tot_val > joint_best_i):
+                    joint_best_i = tot_val
+
+    def _to_float(val: int | None) -> float | None:
+        if val is None:
+            return None
+        return round(float(Fraction(val) / scale), 6)
+
+    max_total_f = _to_float(max_total_i)
+    max_sci_f = _to_float(max_sci_i)
+    assert max_total_f is not None and max_sci_f is not None
+    return max_total_f, max_sci_f, _to_float(joint_best_i)
 
 
 def _compute_capped_credits(
@@ -122,55 +315,14 @@ def _compute_capped_credits(
     max_transfer: float,
 ) -> float:
     """Compute exact discrete maximum applicable credits under junior, major, and transfer caps."""
-    buckets: dict[tuple[bool, bool, bool], list[float]] = {
-        (False, False, False): [],
-        (True, False, False): [],
-        (False, True, False): [],
-        (False, False, True): [],
-        (True, True, False): [],
-        (True, False, True): [],
-        (False, True, True): [],
-        (True, True, True): [],
-    }
-    for credits, is_j, is_m, is_t in courses:
-        buckets[(is_j, is_m, is_t)].append(credits)
-
-    base = sum(buckets[(False, False, False)])
-
-    use_j = _greedy_take_single_cap(buckets[(True, False, False)], max_junior)
-    use_m = _greedy_take_single_cap(buckets[(False, True, False)], max_major)
-    use_t = _greedy_take_single_cap(buckets[(False, False, True)], max_transfer)
-    base += use_j + use_m + use_t
-
-    r_j = max(0.0, max_junior - use_j)
-    r_m = max(0.0, max_major - use_m)
-    r_t = max(0.0, max_transfer - use_t)
-
-    p_jm = _prefix_sums_desc(buckets[(True, True, False)])
-    p_jt = _prefix_sums_desc(buckets[(True, False, True)])
-    p_mt = _prefix_sums_desc(buckets[(False, True, True)])
-    p_jmt = _prefix_sums_desc(buckets[(True, True, True)])
-
-    best_multi = 0.0
-    for s_jm in p_jm:
-        if s_jm > r_j + 1e-9 or s_jm > r_m + 1e-9:
-            break
-        for s_jt in p_jt:
-            if s_jm + s_jt > r_j + 1e-9 or s_jt > r_t + 1e-9:
-                break
-            for s_mt in p_mt:
-                if s_jm + s_mt > r_m + 1e-9 or s_jt + s_mt > r_t + 1e-9:
-                    break
-                rem_jmt = min(r_j - s_jm - s_jt, r_m - s_jm - s_mt, r_t - s_jt - s_mt)
-                if rem_jmt < -1e-9:
-                    continue
-                rem_jmt = max(0.0, rem_jmt)
-                idx = bisect_right(p_jmt, rem_jmt + 1e-9) - 1
-                score = s_jm + s_jt + s_mt + p_jmt[idx]
-                if score > best_multi:
-                    best_multi = score
-
-    return round(base + best_multi, 6)
+    extended = [(cr, ij, im, it, False) for cr, ij, im, it in courses]
+    return solve_degree_caps(
+        extended,
+        max_junior=max_junior,
+        max_major=max_major,
+        max_transfer=max_transfer,
+        min_science=0.0,
+    )[0]
 
 
 def _credit_for_course(
@@ -178,13 +330,15 @@ def _credit_for_course(
     course_credits: dict[str, float] | None,
     default_credits: float,
 ) -> float:
-    if is_preparatory_course(code):
+    default_val = _validate_credit_value(default_credits, "default_credits")
+    parsed = parse_course_code(code)
+    if parsed is None or parsed[2]:
         return 0.0
     if course_credits and code in course_credits:
-        return float(course_credits[code])
+        return _validate_credit_value(course_credits[code], f"Credits for {code}")
     if code in KNOWN_ARTS_SCIENCE_NON_THREE_CREDITS:
         return KNOWN_ARTS_SCIENCE_NON_THREE_CREDITS[code]
-    return float(default_credits)
+    return default_val
 
 
 def _is_major_course(spec: DegreeSpec, code: str) -> bool:
@@ -252,15 +406,20 @@ def _evaluate_rule(
 
     raw_matched_credits = sum(credits_map.get(code, 0.0) for code in matched)
     capped_subset_excess = 0.0
+    capped_subset_earned: float | None = None
+    capped_subset_remaining: float | None = None
     if rule.capped_course_subset and rule.capped_subset_max_credits is not None:
         subset_cr = sum(
             credits_map.get(code, 0.0)
             for code in matched
             if code in rule.capped_course_subset
         )
+        max_sub = float(rule.capped_subset_max_credits)
         normal_cr = raw_matched_credits - subset_cr
-        allowed_subset = min(subset_cr, float(rule.capped_subset_max_credits))
+        allowed_subset = min(subset_cr, max_sub)
         capped_subset_excess = round(subset_cr - allowed_subset, 6)
+        capped_subset_earned = round(subset_cr, 6)
+        capped_subset_remaining = round(max(0.0, max_sub - subset_cr), 6)
         earned_credits = round(normal_cr + allowed_subset, 6)
     else:
         earned_credits = round(raw_matched_credits, 6)
@@ -281,8 +440,12 @@ def _evaluate_rule(
     satisfied = earned_credits + 1e-9 >= rule.required_credits
 
     missing_courses: list[str] = []
-    if not satisfied and rule.allowed_courses:
-        missing_courses = sorted(c for c in rule.allowed_courses if c not in matched)
+    if not satisfied and rule.allowed_courses is not None:
+        missing_courses = sorted(
+            c
+            for c in rule.allowed_courses
+            if rule_matches_course(rule, c) and c not in matched
+        )
 
     row = {
         "id": rule.id,
@@ -297,6 +460,8 @@ def _evaluate_rule(
         "in_progress_courses": in_progress_matched,
         "missing_courses": missing_courses,
         "capped_subset_excess": capped_subset_excess,
+        "capped_subset_earned": capped_subset_earned,
+        "capped_subset_remaining": capped_subset_remaining,
         "is_specific": rule.is_specific,
     }
     return row, allocated
@@ -313,9 +478,13 @@ def evaluate_degree(
     allow_unknown_courses: bool = False,
 ) -> dict:
     """Evaluate student transcript progress against a DegreeSpec (fail-closed)."""
+    default_val = _validate_credit_value(default_credits, "default_credits")
     taken_norm = normalize_transcript(taken)
     credits_override = (
-        {normalize_course_code(k): float(v) for k, v in course_credits.items()}
+        {
+            normalize_course_code(k): _validate_credit_value(v, f"Credits for {k}")
+            for k, v in course_credits.items()
+        }
         if course_credits
         else {}
     )
@@ -329,13 +498,18 @@ def evaluate_degree(
     in_progress_map: dict[str, str] = {}
     not_earned: list[str] = []
     preparatory: list[str] = []
+    invalid_courses: list[str] = []
     invalid_grades: list[str] = []
     unknown_courses: list[str] = []
     gpa_attempts: dict[str, str] = {}
     warnings: list[str] = []
 
     for code, grade in sorted(taken_norm.items()):
-        if is_preparatory_course(code):
+        parsed = parse_course_code(code)
+        if parsed is None:
+            invalid_courses.append(code)
+            continue
+        if parsed[2]:
             preparatory.append(code)
             continue
         if known_norm is not None and not allow_unknown_courses and code not in known_norm:
@@ -355,38 +529,56 @@ def evaluate_degree(
         if grade in EARNED_GRADES:
             completed_raw[code] = grade
 
-    # Active pool for credit/requirement counting
-    active_raw: dict[str, str] = dict(completed_raw)
-    if include_in_progress:
-        active_raw.update(in_progress_map)
-
-    # Enforce mutual exclusion pairs (primary course retained when both present)
-    excluded_duplicates: list[str] = []
-    active_courses = dict(active_raw)
+    # Enforce mutual exclusion pairs across completed & IP, always keeping completed over IP.
+    kept_completed = dict(completed_raw)
+    kept_ip = dict(in_progress_map)
+    excluded_duplicates_set: set[str] = set()
     for raw_primary, raw_secondary in spec.mutual_exclusion_pairs:
         primary = normalize_course_code(raw_primary)
         secondary = normalize_course_code(raw_secondary)
-        if primary in active_courses and secondary in active_courses:
-            active_courses.pop(secondary)
-            excluded_duplicates.append(secondary)
+        p_comp, s_comp = primary in kept_completed, secondary in kept_completed
+        p_ip, s_ip = primary in kept_ip, secondary in kept_ip
+        if p_comp and s_comp:
+            kept_completed.pop(secondary)
+            gpa_attempts.pop(secondary, None)
+            excluded_duplicates_set.add(secondary)
             warnings.append(
                 f"Mutual exclusion: {secondary} excluded because credit was already counted for {primary}."
             )
-    excluded_duplicates.sort()
-    for dup in excluded_duplicates:
-        gpa_attempts.pop(dup, None)
+        elif p_comp and s_ip:
+            kept_ip.pop(secondary)
+            excluded_duplicates_set.add(secondary)
+            warnings.append(
+                f"Mutual exclusion: in-progress {secondary} excluded because completed {primary} is counted."
+            )
+        elif s_comp and p_ip:
+            kept_ip.pop(primary)
+            excluded_duplicates_set.add(primary)
+            warnings.append(
+                f"Mutual exclusion: in-progress {primary} excluded because completed {secondary} is counted."
+            )
+        elif p_ip and s_ip:
+            kept_ip.pop(secondary)
+            excluded_duplicates_set.add(secondary)
+            warnings.append(
+                f"Mutual exclusion: in-progress {secondary} excluded because in-progress {primary} is counted."
+            )
 
-    completed = sorted(c for c in active_courses if c in completed_raw)
-    in_progress = sorted(in_progress_map.keys())
+    excluded_duplicates = sorted(excluded_duplicates_set)
+    active_courses: dict[str, str] = dict(kept_completed)
+    if include_in_progress:
+        active_courses.update(kept_ip)
 
-    all_active_codes = set(active_courses) | set(gpa_attempts) | set(in_progress_map)
+    completed = sorted(kept_completed.keys())
+    in_progress = sorted(kept_ip.keys())
+
+    all_active_codes = set(active_courses) | set(gpa_attempts) | set(kept_ip)
     credits_map = {
-        code: _credit_for_course(code, credits_override, default_credits)
+        code: _credit_for_course(code, credits_override, default_val)
         for code in all_active_codes
     }
 
-    cap_tuples: list[tuple[float, bool, bool, bool]] = []
-    sci_cap_tuples: list[tuple[float, bool, bool, bool]] = []
+    cap_tuples: list[tuple[float, bool, bool, bool, bool]] = []
     raw_earned = 0.0
     junior_earned = 0.0
     major_earned = 0.0
@@ -411,27 +603,36 @@ def evaluate_degree(
             transfer_earned += cr
         if is_s:
             science_raw += cr
-            sci_cap_tuples.append((cr, is_j, is_m, is_t))
-        cap_tuples.append((cr, is_j, is_m, is_t))
+        cap_tuples.append((cr, is_j, is_m, is_t, is_s))
 
-    applicable_credits = _compute_capped_credits(
+    unconstrained_applicable, science_earned, joint_applicable = solve_degree_caps(
         cap_tuples,
         max_junior=spec.max_junior_credits,
         max_major=spec.max_major_credits,
         max_transfer=spec.max_transfer_credits,
+        min_science=spec.min_science_credits,
     )
-    science_earned = _compute_capped_credits(
-        sci_cap_tuples,
-        max_junior=spec.max_junior_credits,
-        max_major=spec.max_major_credits,
-        max_transfer=spec.max_transfer_credits,
-    )
+    if science_earned + 1e-9 >= spec.min_science_credits:
+        applicable_credits = joint_applicable if joint_applicable is not None else 0.0
+        if applicable_credits + 1e-9 < unconstrained_applicable:
+            gap = round(unconstrained_applicable - applicable_credits, 6)
+            warnings.append(
+                f"Joint cap constraint: {gap:g} credit(s) cannot simultaneously count with the "
+                f"{spec.min_science_credits:g}-credit Science minimum under degree caps."
+            )
+    else:
+        applicable_credits = unconstrained_applicable
+
     capped_excess = round(max(0.0, raw_earned - applicable_credits), 6)
     remaining_total = round(max(0.0, spec.target_credits - applicable_credits), 6)
     in_progress_credits = round(
-        sum(credits_map.get(c, 0.0) for c in in_progress_map), 6
+        sum(credits_map.get(c, 0.0) for c in kept_ip), 6
     )
 
+    if invalid_courses:
+        warnings.append(
+            f"Malformed course codes failed closed (0 credits): {', '.join(sorted(invalid_courses))}."
+        )
     if preparatory:
         warnings.append(
             f"Preparatory (000-level) courses earn 0 degree credits: {', '.join(preparatory)}."
@@ -497,7 +698,7 @@ def evaluate_degree(
                 ),
                 "allocated_courses": [],
                 "in_progress_courses": sorted(
-                    c for c in in_progress_map if include_in_progress and _is_science_course(spec, c)
+                    c for c in kept_ip if include_in_progress and _is_science_course(spec, c)
                 ),
                 "missing_courses": [],
                 "capped_subset_excess": round(max(0.0, science_raw - science_earned), 6),
@@ -514,7 +715,7 @@ def evaluate_degree(
                 "matched_courses": sorted(active_courses.keys()),
                 "allocated_courses": [],
                 "in_progress_courses": sorted(
-                    in_progress_map.keys() if include_in_progress else []
+                    kept_ip.keys() if include_in_progress else []
                 ),
                 "missing_courses": [],
                 "capped_subset_excess": capped_excess,
@@ -573,6 +774,8 @@ def evaluate_degree(
         "credits": {
             "raw_earned": round(raw_earned, 6),
             "applicable": applicable_credits,
+            "unconstrained_applicable": unconstrained_applicable,
+            "joint_applicable": joint_applicable,
             "remaining": remaining_total,
             "capped_excess": capped_excess,
             "junior_earned": round(junior_earned, 6),
@@ -604,6 +807,7 @@ def evaluate_degree(
             "in_progress": in_progress,
             "not_earned": sorted(not_earned),
             "preparatory": sorted(preparatory),
+            "invalid_courses": sorted(invalid_courses),
             "invalid_grades": sorted(invalid_grades),
             "unknown_courses": sorted(unknown_courses),
             "excluded_duplicates": excluded_duplicates,
