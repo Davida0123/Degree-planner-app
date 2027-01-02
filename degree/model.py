@@ -101,6 +101,71 @@ class DegreeSpec:
     mutual_exclusion_pairs: tuple[tuple[str, str], ...] = field(default_factory=tuple)
     rules: tuple[RequirementRule, ...] = field(default_factory=tuple)
 
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "target_credits",
+            _validate_credit_value(self.target_credits, "target_credits"),
+        )
+        object.__setattr__(
+            self,
+            "max_junior_credits",
+            _validate_credit_value(self.max_junior_credits, "max_junior_credits"),
+        )
+        object.__setattr__(
+            self,
+            "max_major_credits",
+            _validate_credit_value(self.max_major_credits, "max_major_credits"),
+        )
+        object.__setattr__(
+            self,
+            "min_science_credits",
+            _validate_credit_value(self.min_science_credits, "min_science_credits"),
+        )
+        object.__setattr__(
+            self,
+            "max_transfer_credits",
+            _validate_credit_value(self.max_transfer_credits, "max_transfer_credits"),
+        )
+        object.__setattr__(
+            self,
+            "min_overall_gpa",
+            _validate_credit_value(self.min_overall_gpa, "min_overall_gpa"),
+        )
+        object.__setattr__(
+            self,
+            "min_major_gpa",
+            _validate_credit_value(self.min_major_gpa, "min_major_gpa"),
+        )
+        object.__setattr__(
+            self,
+            "major_departments",
+            frozenset(d.strip().upper() for d in self.major_departments if d and d.strip()),
+        )
+        object.__setattr__(
+            self,
+            "science_departments",
+            frozenset(d.strip().upper() for d in self.science_departments if d and d.strip()),
+        )
+        object.__setattr__(
+            self,
+            "major_excluded_courses",
+            frozenset(normalize_course_code(c) for c in self.major_excluded_courses),
+        )
+        object.__setattr__(
+            self,
+            "science_excluded_courses",
+            frozenset(normalize_course_code(c) for c in self.science_excluded_courses),
+        )
+        object.__setattr__(
+            self,
+            "mutual_exclusion_pairs",
+            tuple(
+                (normalize_course_code(a), normalize_course_code(b))
+                for a, b in self.mutual_exclusion_pairs
+            ),
+        )
+
 
 def rule_matches_course(rule: RequirementRule, course_code: str) -> bool:
     """Return True if `course_code` satisfies the structural filter of `rule`."""
@@ -431,7 +496,7 @@ def _evaluate_rule(
     allocated: list[str] = []
     alloc_sum = 0.0
     for code in ordered_for_alloc:
-        if alloc_sum >= rule.required_credits:
+        if alloc_sum + 1e-9 >= rule.required_credits:
             break
         allocated.append(code)
         alloc_sum += credits_map.get(code, 0.0)
@@ -444,7 +509,9 @@ def _evaluate_rule(
         missing_courses = sorted(
             c
             for c in rule.allowed_courses
-            if rule_matches_course(rule, c) and c not in matched
+            if rule_matches_course(rule, c)
+            and c not in matched
+            and c not in excluded_by_disjoint
         )
 
     row = {
@@ -529,35 +596,38 @@ def evaluate_degree(
         if grade in EARNED_GRADES:
             completed_raw[code] = grade
 
-    # Enforce mutual exclusion pairs across completed & IP, always keeping completed over IP.
+    # Enforce mutual exclusion pairs in 3 priority passes so an IP course eliminated
+    # by a completed partner can never first eliminate a non-conflicting IP course:
+    # (1) completed vs completed, (2) completed vs IP, (3) IP vs IP.
     kept_completed = dict(completed_raw)
     kept_ip = dict(in_progress_map)
     excluded_duplicates_set: set[str] = set()
-    for raw_primary, raw_secondary in spec.mutual_exclusion_pairs:
-        primary = normalize_course_code(raw_primary)
-        secondary = normalize_course_code(raw_secondary)
-        p_comp, s_comp = primary in kept_completed, secondary in kept_completed
-        p_ip, s_ip = primary in kept_ip, secondary in kept_ip
-        if p_comp and s_comp:
+
+    for primary, secondary in spec.mutual_exclusion_pairs:
+        if primary in kept_completed and secondary in kept_completed:
             kept_completed.pop(secondary)
             gpa_attempts.pop(secondary, None)
             excluded_duplicates_set.add(secondary)
             warnings.append(
                 f"Mutual exclusion: {secondary} excluded because credit was already counted for {primary}."
             )
-        elif p_comp and s_ip:
+
+    for primary, secondary in spec.mutual_exclusion_pairs:
+        if primary in kept_completed and secondary in kept_ip:
             kept_ip.pop(secondary)
             excluded_duplicates_set.add(secondary)
             warnings.append(
                 f"Mutual exclusion: in-progress {secondary} excluded because completed {primary} is counted."
             )
-        elif s_comp and p_ip:
+        elif secondary in kept_completed and primary in kept_ip:
             kept_ip.pop(primary)
             excluded_duplicates_set.add(primary)
             warnings.append(
                 f"Mutual exclusion: in-progress {primary} excluded because completed {secondary} is counted."
             )
-        elif p_ip and s_ip:
+
+    for primary, secondary in spec.mutual_exclusion_pairs:
+        if primary in kept_ip and secondary in kept_ip:
             kept_ip.pop(secondary)
             excluded_duplicates_set.add(secondary)
             warnings.append(
@@ -702,6 +772,8 @@ def evaluate_degree(
                 ),
                 "missing_courses": [],
                 "capped_subset_excess": round(max(0.0, science_raw - science_earned), 6),
+                "capped_subset_earned": None,
+                "capped_subset_remaining": None,
                 "is_specific": True,
             },
             {
@@ -719,6 +791,8 @@ def evaluate_degree(
                 ),
                 "missing_courses": [],
                 "capped_subset_excess": capped_excess,
+                "capped_subset_earned": None,
+                "capped_subset_remaining": None,
                 "is_specific": False,
             },
             {
@@ -734,6 +808,8 @@ def evaluate_degree(
                 "in_progress_courses": [],
                 "missing_courses": [],
                 "capped_subset_excess": 0.0,
+                "capped_subset_earned": None,
+                "capped_subset_remaining": None,
                 "gpa": overall_gpa,
                 "required_gpa": spec.min_overall_gpa,
                 "graded_credits": overall_graded_cr,
@@ -752,6 +828,8 @@ def evaluate_degree(
                 "in_progress_courses": [],
                 "missing_courses": [],
                 "capped_subset_excess": 0.0,
+                "capped_subset_earned": None,
+                "capped_subset_remaining": None,
                 "gpa": major_gpa,
                 "required_gpa": spec.min_major_gpa,
                 "graded_credits": major_graded_cr,

@@ -230,6 +230,52 @@ class TestMutualExclusions:
         assert rep_desn["taken"]["excluded_duplicates"] == ["CMPT 250"]
         assert rep_desn["credits"]["applicable"] == 6.0
 
+    def test_mutual_exclusion_star_preserves_non_conflicting_ip_course(self):
+        cat = load_corpus_catalog()
+        spec = get_bsc_cs_degree("general")
+        taken_star = {"CMPT 250": "IP", "DESN 240": "IP", "DESN 242": "A"}
+
+        rep_inc = evaluate_degree(
+            spec,
+            taken_star,
+            known_courses=cat.known_courses,
+            include_in_progress=True,
+        )
+        assert rep_inc["taken"]["completed"] == ["DESN 242"]
+        assert rep_inc["taken"]["in_progress"] == ["DESN 240"]
+        assert rep_inc["taken"]["excluded_duplicates"] == ["CMPT 250"]
+        assert rep_inc["credits"]["applicable"] == 6.0
+        assert rep_inc["credits"]["in_progress"] == 3.0
+        mx_warnings = [w for w in rep_inc["warnings"] if w.startswith("Mutual exclusion:")]
+        assert len(mx_warnings) == 1
+        assert "CMPT 250" in mx_warnings[0]
+        assert "DESN 242" in mx_warnings[0]
+
+        rep_exc = evaluate_degree(
+            spec,
+            taken_star,
+            known_courses=cat.known_courses,
+            include_in_progress=False,
+        )
+        assert rep_exc["taken"]["completed"] == ["DESN 242"]
+        assert rep_exc["taken"]["in_progress"] == ["DESN 240"]
+        assert rep_exc["taken"]["excluded_duplicates"] == ["CMPT 250"]
+        assert rep_exc["credits"]["applicable"] == 3.0
+        assert rep_exc["credits"]["in_progress"] == 3.0
+
+        # Completed CMPT 250 eliminates both DESN 240 (completed) and DESN 242 (IP)
+        rep_primary = evaluate_degree(
+            spec,
+            {"CMPT 250": "A", "DESN 240": "A", "DESN 242": "IP"},
+            known_courses=cat.known_courses,
+            include_in_progress=True,
+        )
+        assert rep_primary["taken"]["completed"] == ["CMPT 250"]
+        assert rep_primary["taken"]["in_progress"] == []
+        assert rep_primary["taken"]["excluded_duplicates"] == ["DESN 240", "DESN 242"]
+        assert rep_primary["credits"]["applicable"] == 3.0
+        assert rep_primary["credits"]["in_progress"] == 0.0
+
 
 class TestCreditCaps:
     def test_junior_100_level_cap_48(self):
@@ -707,3 +753,56 @@ class TestScienceGpaGraduationAndStreams:
 
         with pytest.raises(ValueError, match="Unknown CS stream"):
             get_bsc_cs_degree("quantum_magic")
+
+    def test_degreespec_normalization_validation_row_schema_and_disjoint_missing(self):
+        from degree.model import DegreeSpec, RequirementRule
+
+        with pytest.raises(ValueError, match="max_junior_credits"):
+            DegreeSpec(
+                program_id="bad",
+                name="Bad",
+                stream="custom",
+                max_junior_credits=-1.0,
+            )
+
+        spec = DegreeSpec(
+            program_id="custom",
+            name="Custom Normalized",
+            stream="custom",
+            major_departments=frozenset({"cmpt"}),
+            major_excluded_courses=frozenset({"cmpt  104"}),
+            science_departments=frozenset({"cmpt", "math"}),
+            science_excluded_courses=frozenset({"cmpt  104"}),
+            mutual_exclusion_pairs=(("cmpt  340", "math  335"),),
+            rules=(
+                RequirementRule(
+                    id="r1",
+                    group="g",
+                    title="Pick MATH 114 or 120",
+                    required_credits=3.0,
+                    allowed_courses=frozenset({"MATH 114", "MATH 120"}),
+                ),
+                RequirementRule(
+                    id="r2",
+                    group="g",
+                    title="Pick another from MATH 114 or 120",
+                    required_credits=3.0,
+                    allowed_courses=frozenset({"MATH 114", "MATH 120"}),
+                    disjoint_from_rule_id="r1",
+                ),
+            ),
+        )
+        rep = evaluate_degree(
+            spec,
+            {"CMPT 104": "A", "CMPT 340": "A", "MATH 335": "A", "MATH 114": "A"},
+        )
+        assert rep["credits"]["major_earned"] == 3.0
+        assert rep["credits"]["science_earned"] == 6.0
+        assert rep["taken"]["excluded_duplicates"] == ["MATH 335"]
+        reqs = _by_id(rep)
+        assert reqs["r1"]["satisfied"] is True
+        assert reqs["r2"]["satisfied"] is False
+        assert reqs["r2"]["missing_courses"] == ["MATH 120"]
+        for row in rep["requirements"]:
+            assert "capped_subset_earned" in row
+            assert "capped_subset_remaining" in row
