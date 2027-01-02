@@ -101,9 +101,10 @@ def scrape_course_offering(domain_root, base_url):
     print("Successfully saved course catalog to " + university + "_courses.json!")
     return True
 
-start_time = time.perf_counter()
-scrape_course_offering(domain_root, base_url)
-end_time = time.perf_counter()
-elapsed_seconds = end_time - start_time
-elapsed_minutes = elapsed_seconds /60
-print(f"\nExecution Time: {elapsed_seconds:.2f} seconds ({elapsed_minutes:.2f} minutes)")
+if __name__ == "__main__":
+    start_time = time.perf_counter()
+    scrape_course_offering(domain_root, base_url)
+    end_time = time.perf_counter()
+    elapsed_seconds = end_time - start_time
+    elapsed_minutes = elapsed_seconds /60
+    print(f"\nExecution Time: {elapsed_seconds:.2f} seconds ({elapsed_minutes:.2f} minutes)")

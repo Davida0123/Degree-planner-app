@@ -1,10 +1,16 @@
 #Output Data to be uploaded
 MacEwan_courses.json
+prereq_audit_warnings.json
 *.json
+!ingest/prereq_overrides.json
+!testing/fixtures/macewan_prereq_corpus.json
+!testing/fixtures/macewan_prereq_audit.json
 
 #Environment variables
 .env
 
 #Virtual environment & cache
 venv/
+.venv/
 __pycache__/
+.pytest_cache/
