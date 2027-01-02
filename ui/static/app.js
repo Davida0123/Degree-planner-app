@@ -30,6 +30,9 @@
     nextScope: "major",
     allowInProgress: false,
     includeInProgressCredits: false,
+    committed: null,
+    pendingClears: [],
+    lastCheckedCourse: null,
     filterText: "",
     lastReport: null,
     evalSeq: 0,
@@ -83,7 +86,37 @@
   }
 
   function normalizeCode(code) {
-    return String(code || "").trim().replace(/\s+/g, " ").toUpperCase();
+    const collapsed = String(code || "")
+      .replace(/[\u2013\u2014\u2212]/g, "-")
+      .replace(/\u00ad/g, "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toUpperCase();
+    return collapsed.replace(/^([A-Z]{3,4})(\d{3,4}(?:-\d+|[A-Z])?)$/, "$1 $2");
+  }
+
+  async function readJsonResponse(resp) {
+    const rawText = await resp.text();
+    let data = null;
+    let parseError = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch (err) {
+        parseError = err;
+      }
+    }
+    if (!resp.ok) {
+      const msg =
+        data && typeof data === "object" && typeof data.error === "string" && data.error
+          ? data.error
+          : `Request failed (HTTP ${resp.status})`;
+      throw new Error(msg);
+    }
+    if (parseError || data === null || typeof data !== "object") {
+      throw new Error(`Invalid JSON response (HTTP ${resp.status})`);
+    }
+    return data;
   }
 
   function normalizeGrade(grade) {
@@ -395,9 +428,8 @@
           className: "tx-grade-select",
           "aria-label": `Grade for ${entry.course_code}`,
           onChange: () => {
-            const prev = { ...state.transcript };
             state.transcript = { ...state.transcript, [entry.course_code]: select.value };
-            runEvaluate(prev);
+            runEvaluate();
           },
         },
         gradeChoices.map((g) => el("option", { value: g, text: g, selected: g === entry.grade }))
@@ -410,11 +442,10 @@
         title: `Remove ${entry.course_code}`,
         "aria-label": `Remove ${entry.course_code}`,
         onClick: () => {
-          const prev = { ...state.transcript };
           const next = { ...state.transcript };
           delete next[entry.course_code];
           state.transcript = next;
-          runEvaluate(prev);
+          runEvaluate();
         },
       });
 
@@ -564,12 +595,21 @@
     }
   }
 
+  function clearCheckResult() {
+    clearNode(dom.checkResult);
+    dom.checkResult.hidden = true;
+    delete dom.checkResult.dataset.courseCode;
+  }
+
   function renderReport(report) {
     state.lastReport = report;
     renderKPIs(report);
     renderWarnings(report.warnings);
     renderTranscript(report.transcript_entries || []);
     renderNextCoursesAndRequirements(report);
+    if (state.lastCheckedCourse) {
+      runCanTake(state.lastCheckedCourse);
+    }
   }
 
   function syncControlsToState() {
@@ -579,7 +619,26 @@
     dom.includeIpCredits.checked = state.includeInProgressCredits;
   }
 
-  async function runEvaluate(rollbackSnapshot, prevOptions) {
+  function restoreCommittedState() {
+    if (state.committed) {
+      state.transcript = { ...state.committed.transcript };
+      state.stream = state.committed.stream;
+      state.nextScope = state.committed.nextScope;
+      state.allowInProgress = state.committed.allowInProgress;
+      state.includeInProgressCredits = state.committed.includeInProgressCredits;
+      syncControlsToState();
+      renderTranscript(state.committed.report.transcript_entries || []);
+    }
+    state.pendingClears = [];
+  }
+
+  async function runEvaluate() {
+    state.checkSeq += 1;
+    if (state.checkAbort) {
+      state.checkAbort.abort();
+      state.checkAbort = null;
+    }
+
     const seq = ++state.evalSeq;
     if (state.evalAbort) {
       state.evalAbort.abort();
@@ -589,40 +648,71 @@
     document.body.dataset.loading = "true";
     showError(dom.errorBanner, "");
 
+    const reqStream = state.stream;
+    const reqScope = state.nextScope;
+    const reqAllowIp = state.allowInProgress;
+    const reqIncludeIpCredits = state.includeInProgressCredits;
+
     try {
       const resp = await fetch("/api/evaluate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           transcript: state.transcript,
-          stream: state.stream,
-          next_scope: state.nextScope,
-          allow_in_progress: state.allowInProgress,
-          include_in_progress_credits: state.includeInProgressCredits,
+          stream: reqStream,
+          next_scope: reqScope,
+          allow_in_progress: reqAllowIp,
+          include_in_progress_credits: reqIncludeIpCredits,
         }),
         signal: controller.signal,
       });
-      const data = await resp.json();
-      if (seq !== state.evalSeq) return;
-      if (!resp.ok) {
-        throw new Error(data.error || `Request failed (${resp.status})`);
+      const data = await readJsonResponse(resp);
+      if (seq !== state.evalSeq) return null;
+
+      const opts = data.options || {};
+      const committedTranscript = { ...data.normalized_transcript };
+      const committedStream = opts.stream ?? reqStream;
+      const committedScope = opts.next_scope ?? reqScope;
+      const committedAllowIp = opts.allow_in_progress ?? reqAllowIp;
+      const committedIncludeIpCredits = opts.include_in_progress_credits ?? reqIncludeIpCredits;
+
+      state.transcript = { ...committedTranscript };
+      state.stream = committedStream;
+      state.nextScope = committedScope;
+      state.allowInProgress = committedAllowIp;
+      state.includeInProgressCredits = committedIncludeIpCredits;
+      state.committed = {
+        transcript: committedTranscript,
+        stream: committedStream,
+        nextScope: committedScope,
+        allowInProgress: committedAllowIp,
+        includeInProgressCredits: committedIncludeIpCredits,
+        report: data,
+      };
+      syncControlsToState();
+
+      for (const pending of state.pendingClears) {
+        if (pending.node.value === pending.value) {
+          pending.node.value = "";
+        }
       }
-      state.transcript = { ...data.normalized_transcript };
+      state.pendingClears = [];
+
       renderReport(data);
+      return true;
     } catch (err) {
-      if (err && err.name === "AbortError") return;
-      if (seq !== state.evalSeq) return;
-      if (rollbackSnapshot) {
-        state.transcript = { ...rollbackSnapshot };
-      }
-      if (prevOptions) {
-        state.stream = prevOptions.stream;
-        state.nextScope = prevOptions.nextScope;
-        state.allowInProgress = prevOptions.allowInProgress;
-        state.includeInProgressCredits = prevOptions.includeInProgressCredits;
-        syncControlsToState();
+      if (err && err.name === "AbortError") return null;
+      if (seq !== state.evalSeq) return null;
+      restoreCommittedState();
+      if (
+        state.lastCheckedCourse &&
+        dom.checkResult.dataset.courseCode !== state.lastCheckedCourse
+      ) {
+        clearCheckResult();
+        state.lastCheckedCourse = null;
       }
       showError(dom.errorBanner, err && err.message ? err.message : "Failed to evaluate transcript.");
+      return false;
     } finally {
       if (seq === state.evalSeq) {
         document.body.dataset.loading = "false";
@@ -633,9 +723,17 @@
   async function runCanTake(rawCourse) {
     const course = normalizeCode(rawCourse);
     if (!course) {
+      state.lastCheckedCourse = null;
+      state.checkSeq += 1;
+      if (state.checkAbort) {
+        state.checkAbort.abort();
+        state.checkAbort = null;
+      }
+      clearCheckResult();
       showError(dom.checkError, "Enter a course code to check.");
       return;
     }
+    state.lastCheckedCourse = course;
     showError(dom.checkError, "");
     const seq = ++state.checkSeq;
     if (state.checkAbort) {
@@ -644,23 +742,22 @@
     const controller = new AbortController();
     state.checkAbort = controller;
 
+    const src = state.committed || state;
+
     try {
       const resp = await fetch("/api/can-take", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           course_code: course,
-          transcript: state.transcript,
-          stream: state.stream,
-          allow_in_progress: state.allowInProgress,
+          transcript: src.transcript,
+          stream: src.stream,
+          allow_in_progress: src.allowInProgress,
         }),
         signal: controller.signal,
       });
-      const data = await resp.json();
+      const data = await readJsonResponse(resp);
       if (seq !== state.checkSeq) return;
-      if (!resp.ok) {
-        throw new Error(data.error || `Request failed (${resp.status})`);
-      }
       clearNode(dom.checkResult);
       const kind =
         data.status === "eligible"
@@ -673,16 +770,34 @@
       card.appendChild(
         el("div", { className: "card-detail-block", text: `Status: ${data.display_status}` })
       );
+      if (data.already_completed && data.taken_grade) {
+        card.appendChild(
+          el("div", {
+            className: "card-detail-block",
+            text: `Already completed (Grade: ${data.taken_grade})`,
+          })
+        );
+      } else if (data.taken_grade) {
+        card.appendChild(
+          el("div", {
+            className: "card-detail-block",
+            text: `On transcript (Grade: ${data.taken_grade})`,
+          })
+        );
+      }
       if (data.reason) {
         card.appendChild(
           el("div", { className: "prereq-raw", text: data.reason })
         );
       }
+      dom.checkResult.dataset.courseCode = data.course_code;
       dom.checkResult.appendChild(card);
       dom.checkResult.hidden = false;
     } catch (err) {
       if (err && err.name === "AbortError") return;
       if (seq !== state.checkSeq) return;
+      state.lastCheckedCourse = null;
+      clearCheckResult();
       showError(dom.checkError, err && err.message ? err.message : "Failed to check course.");
     }
   }
@@ -697,11 +812,17 @@
     }
     const parsed = {};
     for (const token of tokens) {
-      const m = token.match(/^([A-Za-z]{2,5}\s*\d{3,4}(?:-\d+|[A-Za-z])?)\s*[:=\-]?\s*(\S+)$/);
+      const cleanedToken = token
+        .replace(/[\u2013\u2014\u2212]/g, "-")
+        .replace(/\u00ad/g, "")
+        .trim();
+      const m = cleanedToken.match(
+        /^([A-Za-z]{3,4}\s*\d{3,4}(?:-\d+|[A-Za-z])?)(?:\s*[:=]\s*|\s+-\s+|\s+)([A-Za-z0-9][A-Za-z0-9+\-]*)$/
+      );
       if (!m) {
         return { error: `Could not parse entry "${token}". Use format "CMPT 395 A-".` };
       }
-      const code = normalizeCode(m[1].replace(/^([A-Za-z]{2,5})(\d)/, "$1 $2"));
+      const code = normalizeCode(m[1]);
       const grade = normalizeGrade(m[2]);
       if (Object.prototype.hasOwnProperty.call(parsed, code) && parsed[code] !== grade) {
         return { error: `Conflicting duplicate grades for ${code}: ${parsed[code]} vs ${grade}.` };
@@ -713,47 +834,23 @@
 
   function bindEvents() {
     dom.streamSelect.addEventListener("change", () => {
-      const prevOpts = {
-        stream: state.stream,
-        nextScope: state.nextScope,
-        allowInProgress: state.allowInProgress,
-        includeInProgressCredits: state.includeInProgressCredits,
-      };
       state.stream = dom.streamSelect.value;
-      runEvaluate(null, prevOpts);
+      runEvaluate();
     });
 
     dom.scopeSelect.addEventListener("change", () => {
-      const prevOpts = {
-        stream: state.stream,
-        nextScope: state.nextScope,
-        allowInProgress: state.allowInProgress,
-        includeInProgressCredits: state.includeInProgressCredits,
-      };
       state.nextScope = dom.scopeSelect.value;
-      runEvaluate(null, prevOpts);
+      runEvaluate();
     });
 
     dom.allowIpPrereq.addEventListener("change", () => {
-      const prevOpts = {
-        stream: state.stream,
-        nextScope: state.nextScope,
-        allowInProgress: state.allowInProgress,
-        includeInProgressCredits: state.includeInProgressCredits,
-      };
       state.allowInProgress = dom.allowIpPrereq.checked;
-      runEvaluate(null, prevOpts);
+      runEvaluate();
     });
 
     dom.includeIpCredits.addEventListener("change", () => {
-      const prevOpts = {
-        stream: state.stream,
-        nextScope: state.nextScope,
-        allowInProgress: state.allowInProgress,
-        includeInProgressCredits: state.includeInProgressCredits,
-      };
       state.includeInProgressCredits = dom.includeIpCredits.checked;
-      runEvaluate(null, prevOpts);
+      runEvaluate();
     });
 
     dom.addForm.addEventListener("submit", (event) => {
@@ -765,10 +862,9 @@
         return;
       }
       showError(dom.addError, "");
-      const prev = { ...state.transcript };
       state.transcript = { ...state.transcript, [code]: grade };
-      dom.addInput.value = "";
-      runEvaluate(prev);
+      state.pendingClears.push({ node: dom.addInput, value: dom.addInput.value });
+      runEvaluate();
     });
 
     dom.bulkApply.addEventListener("click", () => {
@@ -778,26 +874,23 @@
         return;
       }
       showError(dom.bulkError, "");
-      const prev = { ...state.transcript };
       state.transcript = { ...state.transcript, ...res.entries };
-      dom.bulkInput.value = "";
-      runEvaluate(prev);
+      state.pendingClears.push({ node: dom.bulkInput, value: dom.bulkInput.value });
+      runEvaluate();
     });
 
     dom.btnResetDemo.addEventListener("click", () => {
       showError(dom.addError, "");
       showError(dom.bulkError, "");
-      const prev = { ...state.transcript };
       state.transcript = { ...state.demoTranscript };
-      runEvaluate(prev);
+      runEvaluate();
     });
 
     dom.btnClearAll.addEventListener("click", () => {
       showError(dom.addError, "");
       showError(dom.bulkError, "");
-      const prev = { ...state.transcript };
       state.transcript = {};
-      runEvaluate(prev);
+      runEvaluate();
     });
 
     dom.checkForm.addEventListener("submit", (event) => {
@@ -829,27 +922,37 @@
     bindEvents();
     try {
       const resp = await fetch("/api/meta");
-      const meta = await resp.json();
-      if (!resp.ok) {
-        throw new Error(meta.error || `Failed to load metadata (${resp.status})`);
-      }
+      const meta = await readJsonResponse(resp);
       state.meta = meta;
       state.demoTranscript = { ...meta.demo_transcript };
       state.transcript = { ...meta.demo_transcript };
       state.stream = meta.default_stream || "general";
       state.nextScope = meta.default_scope || "major";
       populateControlsFromMeta(meta);
-      await runEvaluate(null);
-      document.body.dataset.ready = "true";
+      const ok = await runEvaluate();
+      document.body.dataset.ready = ok === true ? "true" : "error";
     } catch (err) {
       showError(dom.errorBanner, err && err.message ? err.message : "Failed to initialize UI.");
       document.body.dataset.ready = "error";
     }
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      normalizeCode,
+      normalizeGrade,
+      parseBulkPaste,
+      readJsonResponse,
+      matchesFilter,
+      formatCountLabel,
+    };
+  }
+
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", init);
+    } else {
+      init();
+    }
   }
 })();
