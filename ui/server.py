@@ -240,10 +240,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     bind_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
     bind_url = f"http://{bind_host}:{port}/"
     open_url = browser_url_for_bind(host, port)
-    print(f"MacEwan Degree Planner UI running at {bind_url}")
+    print(f"MacEwan Degree Planner UI running at {bind_url}", flush=True)
     if open_url != bind_url:
-        print(f"Open locally at {open_url}")
-    print("Demo fixture preloaded (no auth, offline golden corpus). Press Ctrl+C to stop.")
+        print(f"Open locally at {open_url}", flush=True)
+    print("Demo fixture preloaded (no auth, offline golden corpus). Press Ctrl+C to stop.", flush=True)
     if args.open_browser:
         webbrowser.open(open_url)
     try:

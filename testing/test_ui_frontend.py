@@ -812,3 +812,182 @@ class TestFrontendChromeRegressions:
             "({ err: document.getElementById('error-banner').textContent, hidden: document.getElementById('error-banner').hidden })"
         )
         assert init_err == {"err": "Initial boom", "hidden": False}
+
+    def test_checker_version_staleness_and_inflight_check_during_failed_evaluate(
+        self, cdp_env
+    ):
+        client, server, srv_url = cdp_env
+        server.faults.clear()
+        _load_ready(client, srv_url)
+
+        # Scenario A: aborted checker refresh + failed evaluate clears stale v1 card
+        client.eval(
+            """(() => {
+              document.getElementById('check-course-input').value = 'CMPT 464';
+              document.getElementById('check-course-form').requestSubmit();
+            })()"""
+        )
+        client.wait_until(
+            "!document.getElementById('checker-result').hidden && document.getElementById('checker-result').textContent.includes('INELIGIBLE')",
+            desc="CMPT 464 initially ineligible (v1)",
+        )
+
+        s_refresh = threading.Event()
+        r_refresh = threading.Event()
+        try:
+            server.faults.enqueue(
+                "/api/can-take", delegate=True, started=s_refresh, release=r_refresh
+            )
+            client.eval(
+                """(() => {
+                  document.getElementById('add-course-input').value = 'CMPT 395';
+                  document.getElementById('add-grade-select').value = 'A-';
+                  document.getElementById('add-course-form').requestSubmit();
+                })()"""
+            )
+            client.wait_until(
+                "document.getElementById('kpi-credits').textContent === '45 / 120'",
+                desc="CMPT 395 committed (v2)",
+            )
+            assert s_refresh.wait(timeout=5.0), "refresh /api/can-take did not start"
+
+            server.faults.enqueue(
+                "/api/evaluate",
+                status=500,
+                body=b'{"error":"Stream switch failed"}',
+            )
+            client.eval(
+                """(() => {
+                  const sel = document.getElementById('stream-select');
+                  sel.value = 'systems_security';
+                  sel.dispatchEvent(new Event('change'));
+                })()"""
+            )
+            client.wait_until(
+                "document.getElementById('error-banner').textContent === 'Stream switch failed' && document.body.dataset.loading === 'false'",
+                desc="stream switch failure banner shown",
+            )
+        finally:
+            r_refresh.set()
+        client.drain_events(0.3)
+
+        after_a = client.eval(
+            """(() => ({
+              resultHidden: document.getElementById('checker-result').hidden,
+              credits: document.getElementById('kpi-credits').textContent,
+              stream: document.getElementById('stream-select').value,
+            }))()"""
+        )
+        assert after_a == {
+            "resultHidden": True,
+            "credits": "45 / 120",
+            "stream": "general",
+        }
+
+        # Scenario B: user check started during failing evaluate stays auto-synced
+        client.eval("document.getElementById('btn-reset-demo').click()")
+        client.wait_until(
+            "document.getElementById('kpi-credits').textContent === '42 / 120' && document.body.dataset.loading === 'false'",
+            desc="demo reset for scenario B",
+        )
+
+        s_eval = threading.Event()
+        r_eval = threading.Event()
+        s_chk = threading.Event()
+        r_chk = threading.Event()
+        try:
+            server.faults.enqueue(
+                "/api/evaluate",
+                status=500,
+                body=b'{"error":"Delayed eval 500"}',
+                started=s_eval,
+                release=r_eval,
+            )
+            server.faults.enqueue(
+                "/api/can-take", delegate=True, started=s_chk, release=r_chk
+            )
+            client.eval(
+                """(() => {
+                  const sel = document.getElementById('stream-select');
+                  sel.value = 'gaming';
+                  sel.dispatchEvent(new Event('change'));
+                })()"""
+            )
+            assert s_eval.wait(timeout=5.0), "delayed failing /api/evaluate did not start"
+
+            client.eval(
+                """(() => {
+                  document.getElementById('check-course-input').value = 'CMPT 360';
+                  document.getElementById('check-course-form').requestSubmit();
+                })()"""
+            )
+            assert s_chk.wait(timeout=5.0), "in-flight /api/can-take did not start"
+
+            r_eval.set()
+            client.wait_until(
+                "document.getElementById('error-banner').textContent === 'Delayed eval 500' && document.body.dataset.loading === 'false'",
+                desc="delayed eval 500 shown",
+            )
+
+            r_chk.set()
+            client.wait_until(
+                "!document.getElementById('checker-result').hidden && document.getElementById('checker-result').dataset.courseCode === 'CMPT 360' && document.getElementById('checker-result').textContent.includes('ELIGIBLE') && !document.getElementById('checker-result').textContent.includes('INELIGIBLE')",
+                desc="CMPT 360 check rendered ELIGIBLE after failed eval",
+            )
+        finally:
+            r_eval.set()
+            r_chk.set()
+
+        client.eval("document.getElementById('btn-clear-all').click()")
+        client.wait_until(
+            "document.getElementById('kpi-credits').textContent === '0 / 120' && document.getElementById('checker-result').textContent.includes('INELIGIBLE')",
+            desc="CMPT 360 auto-refreshed to INELIGIBLE after clear all",
+        )
+
+    def test_clear_all_preserves_abandoned_add_input_and_init_error_recovers(
+        self, cdp_env
+    ):
+        client, server, srv_url = cdp_env
+        server.faults.clear()
+        _load_ready(client, srv_url)
+
+        s_add = threading.Event()
+        r_add = threading.Event()
+        try:
+            server.faults.enqueue(
+                "/api/evaluate", delegate=True, started=s_add, release=r_add
+            )
+            client.eval(
+                """(() => {
+                  document.getElementById('add-course-input').value = 'CMPT 395';
+                  document.getElementById('add-grade-select').value = 'A-';
+                  document.getElementById('add-course-form').requestSubmit();
+                })()"""
+            )
+            assert s_add.wait(timeout=5.0), "delayed add /api/evaluate did not start"
+
+            client.eval("document.getElementById('btn-clear-all').click()")
+            client.wait_until(
+                "document.getElementById('kpi-credits').textContent === '0 / 120' && document.body.dataset.loading === 'false'",
+                desc="clear all superseded delayed add",
+            )
+        finally:
+            r_add.set()
+        client.drain_events(0.3)
+
+        assert client.eval("document.getElementById('add-course-input').value") == "CMPT 395"
+
+        # Initial /api/evaluate failure recovers cleanly on Reset demo
+        server.faults.enqueue(
+            "/api/evaluate", status=500, body=b'{"error":"Init boom"}'
+        )
+        client.call("Page.navigate", {"url": srv_url})
+        client.wait_until(
+            "document.body && document.body.dataset.ready === 'error'",
+            desc="initial evaluate failure sets data-ready=error",
+        )
+        client.eval("document.getElementById('btn-reset-demo').click()")
+        client.wait_until(
+            "document.body.dataset.ready === 'true' && document.getElementById('kpi-credits').textContent === '42 / 120' && document.getElementById('error-banner').hidden",
+            desc="reset demo recovered from init error",
+        )

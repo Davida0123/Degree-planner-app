@@ -31,6 +31,7 @@
     allowInProgress: false,
     includeInProgressCredits: false,
     committed: null,
+    committedVersion: 0,
     pendingClears: [],
     lastCheckedCourse: null,
     filterText: "",
@@ -599,6 +600,7 @@
     clearNode(dom.checkResult);
     dom.checkResult.hidden = true;
     delete dom.checkResult.dataset.courseCode;
+    delete dom.checkResult.dataset.committedVersion;
   }
 
   function renderReport(report) {
@@ -689,6 +691,8 @@
         includeInProgressCredits: committedIncludeIpCredits,
         report: data,
       };
+      state.committedVersion += 1;
+      document.body.dataset.ready = "true";
       syncControlsToState();
 
       for (const pending of state.pendingClears) {
@@ -704,12 +708,18 @@
       if (err && err.name === "AbortError") return null;
       if (seq !== state.evalSeq) return null;
       restoreCommittedState();
-      if (
-        state.lastCheckedCourse &&
-        dom.checkResult.dataset.courseCode !== state.lastCheckedCourse
-      ) {
-        clearCheckResult();
-        state.lastCheckedCourse = null;
+      if (!state.committed) {
+        document.body.dataset.ready = "error";
+      }
+      if (!state.checkAbort && state.lastCheckedCourse) {
+        const checkSynced =
+          !dom.checkResult.hidden &&
+          dom.checkResult.dataset.courseCode === state.lastCheckedCourse &&
+          dom.checkResult.dataset.committedVersion === String(state.committedVersion);
+        if (!checkSynced) {
+          clearCheckResult();
+          state.lastCheckedCourse = null;
+        }
       }
       showError(dom.errorBanner, err && err.message ? err.message : "Failed to evaluate transcript.");
       return false;
@@ -743,6 +753,7 @@
     state.checkAbort = controller;
 
     const src = state.committed || state;
+    const checkVersion = state.committedVersion;
 
     try {
       const resp = await fetch("/api/can-take", {
@@ -791,6 +802,8 @@
         );
       }
       dom.checkResult.dataset.courseCode = data.course_code;
+      dom.checkResult.dataset.committedVersion = String(checkVersion);
+      state.lastCheckedCourse = data.course_code;
       dom.checkResult.appendChild(card);
       dom.checkResult.hidden = false;
     } catch (err) {
@@ -799,6 +812,10 @@
       state.lastCheckedCourse = null;
       clearCheckResult();
       showError(dom.checkError, err && err.message ? err.message : "Failed to check course.");
+    } finally {
+      if (seq === state.checkSeq) {
+        state.checkAbort = null;
+      }
     }
   }
 
@@ -882,6 +899,7 @@
     dom.btnResetDemo.addEventListener("click", () => {
       showError(dom.addError, "");
       showError(dom.bulkError, "");
+      state.pendingClears = [];
       state.transcript = { ...state.demoTranscript };
       runEvaluate();
     });
@@ -889,6 +907,7 @@
     dom.btnClearAll.addEventListener("click", () => {
       showError(dom.addError, "");
       showError(dom.bulkError, "");
+      state.pendingClears = [];
       state.transcript = {};
       runEvaluate();
     });
@@ -929,8 +948,7 @@
       state.stream = meta.default_stream || "general";
       state.nextScope = meta.default_scope || "major";
       populateControlsFromMeta(meta);
-      const ok = await runEvaluate();
-      document.body.dataset.ready = ok === true ? "true" : "error";
+      await runEvaluate();
     } catch (err) {
       showError(dom.errorBanner, err && err.message ? err.message : "Failed to initialize UI.");
       document.body.dataset.ready = "error";
